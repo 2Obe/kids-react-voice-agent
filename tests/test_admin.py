@@ -44,3 +44,15 @@ class AdminTests(unittest.TestCase):
         self.assertEqual(restored.totals()[0], Decimal("0.37"))
         self.assertFalse(restored.data["unknown_usage"])
         self.assertNotIn("block", output.getvalue())
+
+    def test_unsaved_adjustment_reports_failure_instead_of_success(self):
+        output, error = io.StringIO(), io.StringIO()
+        argv = ["admin.py", "reconcile", "--additional-usd", "0.12", "--billing-verified"]
+        with patch("sys.argv", argv), patch("scripts.admin.load_config", return_value=self.config):
+            with patch("usage_tracker.atomic_json", side_effect=PermissionError(13, "locked")):
+                with redirect_stdout(output), redirect_stderr(error), self.assertRaises(SystemExit) as exited:
+                    main()
+        self.assertEqual(exited.exception.code, 2)
+        self.assertNotIn("Billing adjustment recorded", output.getvalue())
+        self.assertIn("could not be saved", error.getvalue())
+        self.assertEqual(UsageTracker(self.config).totals()[0], Decimal("0.25"))

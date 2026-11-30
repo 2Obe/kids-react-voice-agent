@@ -47,7 +47,8 @@ def main():
             entry = usage.entry()
             entry["usd"] = str(Decimal(entry["usd"]) + additional)
             usage.data["unknown_usage"] = False
-            usage.save()
+            if not usage.save(force=True):
+                parser.error("Billing adjustment could not be saved; retry after file access is restored")
             print("Billing adjustment recorded; usage estimates marked reconciled.")
 
 

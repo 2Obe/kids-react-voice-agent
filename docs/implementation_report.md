@@ -158,6 +158,21 @@ admin, audio and SDK tests passed, including reactivation with a previously
 persisted incomplete-usage flag and after a failed session, preserving old totals,
 and continued enforcement of spending and duration limits.
 
+Usage checkpoint access errors no longer terminate a conversation. Atomic writes
+use unique sibling temporary files, clean failed temporary writes where possible,
+and preserve the previous JSON if replacement fails. Periodic duration updates
+are batched to one per second; session/usage boundaries request immediate writes.
+Failed writes retain the latest aggregates in RAM and retry on subsequent active
+or standby iterations with a one-second delay, plus a final shutdown attempt.
+Warnings expose only the fixed filesystem operation and numeric OS codes; recovery
+is logged. A persistent failure through process exit can lose changes since the
+last successful checkpoint. Administrative control changes still fail explicitly
+if their write cannot be committed. The latest targeted audio, session, usage,
+admin and SDK suite passed **71 tests**, including a simulated file lock during
+interruption, delayed persistence, no duplicate charges and optional adjustment
+failure reporting. No real API call or audio-device capture was used for these
+checks, and the original Windows lock was not reproduced against the live ledger.
+
 ## Remaining verification and blockers
 
 All 30 [hardware acceptance checks](hardware_acceptance.md) remain pending. Pi

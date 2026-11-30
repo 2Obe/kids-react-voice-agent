@@ -44,3 +44,10 @@ ownership after admin updates, timezone/DST rollover, missing credentials,
 malformed config/control and a 24-hour standby soak measuring CPU/RAM and false
 activations. AEC, local stop reliability, Pi 5 lgpio, installation and the systemd
 sandbox cannot be validated by SDK mocks.
+
+For storage resilience, temporarily deny replacement of the usage ledger while
+interrupting speech, then restore access. Expect a `usage_checkpoint_deferred`
+warning without a dropped conversation, working interruption handling, followed
+by `usage_checkpoint_recovered` and correct persisted totals. This fault was
+tested with simulated file errors; OneDrive locking on the actual laptop and
+filesystem behavior on the Pi still require manual verification.

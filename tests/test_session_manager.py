@@ -306,3 +306,40 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.opens, 2)
         self.assertEqual(self.client.closes, 2)
 
+    async def test_interruption_survives_temporary_checkpoint_permission_error(self):
+        await self.start()
+        attempts = 0
+        def temporarily_locked(path, data):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise PermissionError(13, "private filename")
+            atomic_json(path, data)
+        self.usage._next_save_attempt = 0
+        with patch("usage_tracker.atomic_json", side_effect=temporarily_locked):
+            with self.assertLogs("voice_agent", level="WARNING") as captured:
+                await until(lambda: self.usage.persistence_pending)
+                self.assertTrue(self.manager.active)
+                cleared = self.audio.cleared
+                await self.client.queue.put(message(server_content=content(interrupted=True)))
+                await until(lambda: self.audio.cleared > cleared)
+                self.assertTrue(self.manager.active)
+                await until(lambda: not self.usage.persistence_pending)
+                self.manager.request_stop("voice_stop")
+                await self.finish()
+        self.assertEqual(self.manager.reason, "voice_stop")
+        self.assertIn("usage_checkpoint_deferred", " ".join(captured.output))
+        self.assertNotIn("private filename", " ".join(captured.output))
+
+    async def test_standby_retries_a_pending_checkpoint(self):
+        self.usage.persistence_pending = True
+        self.usage._next_save_attempt = 0
+        with patch("usage_tracker.atomic_json", wraps=atomic_json) as write:
+            self.task = asyncio.create_task(self.manager.run())
+            await until(lambda: not self.usage.persistence_pending)
+            self.assertGreaterEqual(write.call_count, 1)
+            self.assertEqual(self.client.opens, 0)
+            self.manager.request_shutdown()
+            await self.audio.frames.put(b"standby frame")
+            await asyncio.wait_for(self.task, 2)
+

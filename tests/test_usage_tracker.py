@@ -1,5 +1,7 @@
 import tempfile
+import json
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -9,7 +11,7 @@ from google.genai import types
 
 from safety_manager import GateClosed
 from tests.helpers import config_at, metadata
-from usage_tracker import UsageTracker
+from usage_tracker import UsageTracker, atomic_json
 
 
 class UsageTests(unittest.TestCase):
@@ -198,3 +200,96 @@ class UsageTests(unittest.TestCase):
                 self.usage.record(report)
         self.assertIn("unsupported_modality", " ".join(captured.output))
         self.assertNotIn("sensitive", " ".join(captured.output))
+
+    def test_atomic_writes_use_unique_sibling_files(self):
+        path = Path(self.temp.name) / "atomic.json"
+        import os
+        replace = os.replace
+        sources = []
+        def capture(source, destination):
+            sources.append(source)
+            replace(source, destination)
+        with patch("usage_tracker.os.replace", side_effect=capture):
+            atomic_json(path, {"value": 1})
+            atomic_json(path, {"value": 2})
+        self.assertNotEqual(sources[0], sources[1])
+        self.assertTrue(all(source.parent == path.parent for source in sources))
+        self.assertEqual(json.loads(path.read_text())["value"], 2)
+        self.assertEqual(list(path.parent.glob("atomic.json.*.tmp")), [])
+
+    def test_failed_replace_preserves_previous_json_and_cleans_temporary(self):
+        path = Path(self.temp.name) / "atomic.json"
+        atomic_json(path, {"value": 1})
+        with patch("usage_tracker.os.replace", side_effect=PermissionError(13, "private path")):
+            with self.assertRaises(PermissionError) as failed:
+                atomic_json(path, {"value": 2})
+        self.assertEqual(failed.exception.checkpoint_operation, "replace")
+        self.assertEqual(json.loads(path.read_text()), {"value": 1})
+        self.assertEqual(list(path.parent.glob("atomic.json.*.tmp")), [])
+
+    def test_permission_error_defers_checkpoint_and_recovers_without_double_charging(self):
+        self.usage.begin()
+        self.usage._next_save_attempt = 0
+        with patch("usage_tracker.time.monotonic", return_value=100):
+            with self.assertLogs("voice_agent", level="WARNING") as captured:
+                with patch("usage_tracker.atomic_json", side_effect=PermissionError(13, "private path and contents")) as write:
+                    self.assertTrue(self.usage.record(metadata()))
+                    self.assertTrue(self.usage.persistence_pending)
+                    self.assertTrue(self.usage.active)
+                    self.assertFalse(self.usage.save(force=True))
+                    self.assertFalse(self.usage.flush())
+                    self.assertEqual(write.call_count, 1)
+        self.assertIn("usage_checkpoint_deferred", " ".join(captured.output))
+        self.assertNotIn("private path", " ".join(captured.output))
+        expected = self.usage.session_cost
+        self.now += timedelta(seconds=2)
+        with patch("usage_tracker.time.monotonic", return_value=102):
+            with self.assertLogs("voice_agent", level="INFO") as recovered:
+                self.usage.tick()
+        self.assertFalse(self.usage.persistence_pending)
+        self.assertIn("usage_checkpoint_recovered", " ".join(recovered.output))
+        saved = json.loads(self.usage.path.read_text())
+        entry = saved["days"][self.now.date().isoformat()]
+        self.assertEqual(Decimal(entry["usd"]), expected)
+        self.assertEqual(entry["tokens"]["input_audio"], 10)
+        self.assertEqual(entry["seconds"], 2)
+
+    def test_session_can_finish_while_ledger_is_temporarily_locked(self):
+        self.usage.begin()
+        self.usage._next_save_attempt = 0
+        with patch("usage_tracker.time.monotonic", return_value=100):
+            with self.assertLogs("voice_agent", level="WARNING"):
+                with patch("usage_tracker.atomic_json", side_effect=PermissionError(13, "locked")):
+                    self.usage.finish(uncertain=True)
+        self.assertFalse(self.usage.active)
+        self.assertFalse(self.usage.data["in_flight"])
+        self.assertTrue(self.usage.persistence_pending)
+        with patch("usage_tracker.time.monotonic", return_value=102):
+            self.assertTrue(self.usage.flush())
+        saved = json.loads(self.usage.path.read_text())
+        self.assertFalse(saved["in_flight"])
+        self.assertTrue(saved["unknown_usage"])
+
+    def test_duration_ticks_are_batched_but_session_boundaries_are_saved(self):
+        self.usage._next_save_attempt = 0
+        with patch("usage_tracker.time.monotonic", return_value=100):
+            with patch("usage_tracker.atomic_json", wraps=atomic_json) as write:
+                self.usage.begin()
+                for _ in range(4):
+                    self.now += timedelta(seconds=.25)
+                    self.usage.tick()
+                self.assertEqual(write.call_count, 1)
+                self.assertTrue(self.usage.persistence_pending)
+                self.usage.finish()
+                self.assertEqual(write.call_count, 2)
+        self.assertEqual(self.usage.entry()["seconds"], 1)
+        self.assertFalse(self.usage.persistence_pending)
+
+    def test_shutdown_flush_retries_pending_write_before_backoff_expires(self):
+        self.usage._next_save_attempt = 0
+        with patch("usage_tracker.time.monotonic", return_value=100):
+            with self.assertLogs("voice_agent", level="WARNING"):
+                with patch("usage_tracker.atomic_json", side_effect=PermissionError(13, "locked")):
+                    self.usage.save()
+            self.assertTrue(self.usage.flush(force=True))
+        self.assertFalse(self.usage.persistence_pending)

@@ -85,6 +85,7 @@ class SessionManager:
         self.transition(State.STANDBY)
         retry_delay = self.config.network.reconnect_initial_delay_seconds
         while not self.shutdown.is_set():
+            self.usage.flush()  # Retry deferred checkpoints during standby too.
             if self.reload_config:
                 try:
                     updated = self.reload_config()

@@ -477,6 +477,17 @@ An additional USD 0.10 per activated session is retained as a visible
 The same headroom must remain before starting/continuing. A reporting timeout
 ends sessions with missing metadata. JSON checkpoints use atomic replacement,
 fsync, a process lock, daily buckets in Europe/Berlin, and an in-flight marker.
+Duration checkpoints are batched to at most one per second; session boundaries
+and nonempty usage reports request an immediate checkpoint. Each write uses a
+unique temporary file next to the ledger. A temporary file-access error (for
+example, a OneDrive sync lock on Windows) logs `usage_checkpoint_deferred` with
+fixed operation and numeric OS error codes. Counters remain in memory, budgets
+continue to use those counters, and later active/standby iterations retry the
+write without a blocking retry loop. `usage_checkpoint_recovered` confirms the
+retry succeeded. Shutdown makes one final attempt. If file access remains
+unavailable through exit, changes since the last successful checkpoint cannot
+be guaranteed to survive restart. Control-file writes still report failures
+rather than claiming an administrative change succeeded.
 Elapsed time crossing local midnight is split between dates. Restart after an
 unfinished session, absent reports, unpriced usage or an active connection error
 marks estimates as incomplete in the ledger's `unknown_usage` field. This is

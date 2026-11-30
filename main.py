@@ -81,6 +81,7 @@ async def run(config_path):
         finally:
             manager.request_shutdown()
             audio.close()
+            usage.flush(force=True)
 
 
 def main():

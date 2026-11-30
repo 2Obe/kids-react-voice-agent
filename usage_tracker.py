@@ -4,6 +4,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import tempfile
+import time
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -20,25 +23,47 @@ class UsageReportError(ValueError):
 
 
 def atomic_json(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    original = path.stat() if path.exists() else None
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    with temporary.open("w", encoding="utf-8") as handle:
-        if os.name == "posix":
-            import stat
-            os.fchmod(handle.fileno(), stat.S_IMODE(original.st_mode) if original else 0o600)
-            if original and os.geteuid() == 0:
-                os.fchown(handle.fileno(), original.st_uid, original.st_gid)
-        json.dump(data, handle, ensure_ascii=False, indent=2, allow_nan=False)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary, path)
-    if os.name == "posix":
-        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    temporary = None
+    operation = "create_directory"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        operation = "stat"
         try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+            original = path.stat()
+        except FileNotFoundError:
+            original = None
+        operation = "create_temporary"
+        # A unique sibling avoids reusing a .tmp file held by a sync/indexer
+        # process, and keeps replacement on the same filesystem.
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=path.name + ".", suffix=".tmp", delete=False) as handle:
+            temporary = Path(handle.name)
+            operation = "write"
+            if os.name == "posix":
+                import stat
+                os.fchmod(handle.fileno(), stat.S_IMODE(original.st_mode) if original else 0o600)
+                if original and os.geteuid() == 0:
+                    os.fchown(handle.fileno(), original.st_uid, original.st_gid)
+            json.dump(data, handle, ensure_ascii=False, indent=2, allow_nan=False)
+            operation = "flush"
+            handle.flush()
+            os.fsync(handle.fileno())
+        operation = "replace"
+        os.replace(temporary, path)
+        if os.name == "posix":
+            operation = "sync_directory"
+            fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+    except OSError as exc:
+        exc.checkpoint_operation = operation
+        raise
+    finally:
+        if temporary is not None:
+            with suppress(OSError):
+                temporary.unlink(missing_ok=True)
 
 
 def count(value) -> int:
@@ -106,16 +131,20 @@ class UsageTracker:
         self.reported = False
         self.last_tick = None
         self.session_cost = Decimal(0)
+        self.persistence_pending = False
+        self._checkpoint_failed = False
+        self._next_save_attempt = 0.0
+        self._last_save_warning = float("-inf")
         if self.path.exists():
             self.data = json.loads(self.path.read_text(encoding="utf-8"))
             self._validate()
             if self.data["in_flight"]:
                 self.data["unknown_usage"] = True
                 self.data["in_flight"] = False
-                self.save()
+                self.save(force=True)
         else:
             self.data = {"version": 1, "days": {}, "in_flight": False, "unknown_usage": False}
-            self.save()
+            self.save(force=True)
 
     def _validate(self):
         if self.data.get("version") != 1 or not isinstance(self.data.get("days"), dict):
@@ -131,8 +160,42 @@ class UsageTracker:
             for value in entry["tokens"].values():
                 count(value)
 
-    def save(self):
-        atomic_json(self.path, self.data)
+    def save(self, *, force=False):
+        self.persistence_pending = True
+        now = time.monotonic()
+        # Do not sleep/retry in the voice event loop. Batch healthy time ticks
+        # to one checkpoint a second and retry a failed write on a later tick.
+        if now < self._next_save_attempt and (not force or self._checkpoint_failed):
+            return False
+        self._next_save_attempt = now + 1
+        try:
+            atomic_json(self.path, self.data)
+        except OSError as exc:
+            self._checkpoint_failed = True
+            if now - self._last_save_warning >= 30:
+                operation = getattr(exc, "checkpoint_operation", "unknown")
+                if operation not in {"create_directory", "stat", "create_temporary", "write",
+                                     "flush", "replace", "sync_directory"}:
+                    operation = "unknown"
+                errno = exc.errno if type(exc.errno) is int else "unavailable"
+                winerror = getattr(exc, "winerror", None)
+                winerror = winerror if type(winerror) is int else "unavailable"
+                LOG.warning("usage_checkpoint_deferred operation=%s errno=%s winerror=%s",
+                            operation, errno, winerror)
+                self._last_save_warning = now
+            return False
+        if self._checkpoint_failed:
+            LOG.info("usage_checkpoint_recovered")
+        self._checkpoint_failed = False
+        self.persistence_pending = False
+        return True
+
+    def flush(self, *, force=False):
+        if not self.persistence_pending:
+            return True
+        if force:
+            self._next_save_attempt = 0
+        return self.save(force=force)
 
     def entry(self, when=None):
         key = (when or self.now()).astimezone(self.zone).date().isoformat()
@@ -164,7 +227,7 @@ class UsageTracker:
         entry["reserved_usd"] = str(Decimal(entry.get("reserved_usd", "0")) + reserve)
         self.last_tick = self.now()
         self.data["in_flight"] = True
-        self.save()  # A crash at any subsequent point cannot silently erase usage.
+        self.save(force=True)
 
     def tick(self):
         if not self.active:
@@ -206,12 +269,12 @@ class UsageTracker:
             entry["tokens"][key] = entry["tokens"].get(key, 0) + value
         self.session_cost += cost
         self.reported = True
-        self.save()
+        self.save(force=True)
         return True
 
     def mark_unknown(self):
         self.data["unknown_usage"] = True
-        self.save()
+        self.save(force=True)
 
     def finish(self, *, uncertain=False):
         if not self.active:
@@ -221,4 +284,4 @@ class UsageTracker:
             self.data["unknown_usage"] = True
         self.active = False
         self.data["in_flight"] = False
-        self.save()
+        self.save(force=True)
