@@ -1,0 +1,13 @@
+# Paid Gemini Developer API list prices, USD per million tokens.
+# Review against the source before enabling live testing. No cache discount is
+# published for this Live model; cached prompt tokens are charged at full input.
+model: gemini-2.5-flash-native-audio-preview-12-2025
+currency: USD
+effective_on: '2026-11-30'
+verified_on: '2026-11-30'
+source: https://ai.google.dev/gemini-api/docs/pricing#gemini-2.5-flash-native-audio
+input_text: '0.50'
+input_audio: '3.00'
+output_text: '2.00'
+output_audio: '12.00'
+

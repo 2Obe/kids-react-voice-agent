@@ -1,0 +1,35 @@
+[Unit]
+Description=Hands-free Gemini Live voice agent
+Wants=network-online.target sound.target
+After=network-online.target sound.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=kids-voice-agent
+Group=kids-voice-agent
+SupplementaryGroups=audio
+WorkingDirectory=/opt/kids-voice-agent
+ExecStart=/opt/kids-voice-agent/.venv/bin/python /opt/kids-voice-agent/main.py --config /etc/kids-voice-agent/config.yaml
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+KillSignal=SIGTERM
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/kids-voice-agent
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target
+

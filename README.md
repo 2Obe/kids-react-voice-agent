@@ -1,134 +1,484 @@
-# Kids Voice Assistant
+# Frieda: hands-free Google Gemini Live voice agent
 
-<img width="1024" height="1536" alt="image" src="https://github.com/user-attachments/assets/b2988317-2733-4e27-be51-e47f042ae642" />
+A new native Python application for Raspberry Pi OS Lite (64-bit), Pi 4/5,
+Python 3.11+, and a USB microphone/speaker. It runs under systemd without a
+desktop or login. Google Gemini Live is the sole cloud AI interface. Live
+interaction is **disabled by default**; offline tests need no credentials.
 
+## Deployment status
 
-A voice assistant project for kids that is friendly, helpful, and not intrusive.
+**Child-facing deployment is blocked under the standard Gemini Developer API
+terms.** Google's [age requirements](https://ai.google.dev/gemini-api/terms#age-requirements)
+exclude clients directed at, or likely to be accessed by, under-18s. Parental
+consent does not override this restriction. No suitable authorization or
+customer agreement has been supplied or verified for this repository.
 
-This project is designed as a configurable system that can be used as a personal assistant in a kid's room. The focus is a safe, simple, and practical daily setup.
+Keep `privacy.child_mode_enabled: false`. A child deployment requires a separately
+reviewed Google authorization covering this specific use, API endpoint, account,
+age group and data processing. If the agreement requires another Google service
+or authentication method, this Developer API implementation does not satisfy it.
+See [deployment review](docs/deployment.md). Configuration flags are administrator
+declarations; they do not prove authorization, zero retention or GDPR compliance.
 
-## Current Status
+Adults can run expressly permitted technical tests after reviewing the service
+terms, enabling the adult gates, and ensuring children cannot access the device.
+The software never switches providers or enables live access automatically.
 
-The current version uses a "Makro"-style implementation:
-- A Python script opens Google AI Studio Live in the background.
-- It handles browser actions automatically (open page, apply system instructions, press Talk).
-- In daily use, this works quite well.
+## How to use on Raspberry Pi
 
-You can run this setup easily on a Raspberry Pi, and that is how I run it in practice.
+Follow these steps on a Raspberry Pi 4 or 5. Initial setup is administered over
+SSH; everyday voice operation needs only power, network and the USB audio device.
+Live steps below are for permitted **adult-only technical testing**. Keep child
+interaction disabled until the [deployment prerequisites](docs/deployment.md)
+have been independently satisfied.
 
-## Vision
+### 1. Prepare the Raspberry Pi
 
-The long-term vision is a configurable voice-agent platform for children:
-- Personal assistant experience in each kid's room.
-- Helpful but not intrusive behavior.
-- Kid-friendly responses and interaction style.
-
-The next technical step is moving from browser automation (Makro style) to a direct realtime voice architecture using either:
-- Google realtime APIs, or
-- OpenAI Realtime API.
-
-The core goals remain:
-- Speak in multiple languages in a kid-friendly tone.
-- Wake up on demand and go back to sleep automatically.
-- Keep conversational context.
-- Run reliably on a Raspberry Pi.
-
-That migration is planned, but this project is not there yet.
-
-## Installation
-
-Run from the `server/` folder.
-
-### 1. Python environment
-
-Use Python 3.10+ and install dependencies:
+Use Raspberry Pi Imager to install **Raspberry Pi OS Lite (64-bit)** on the SD
+card. Configure your own username/password, hostname, SSH access and Wi-Fi, or
+connect Ethernet. Attach a USB conference speakerphone, insert the card and power
+on the Pi. Connect from your computer, replacing the example login and hostname:
 
 ```bash
-pip install playwright python-dotenv
-playwright install chromium
+ssh YOUR_USER@YOUR_PI_HOSTNAME.local
 ```
 
-### 2. Optional environment settings
+Use the Pi's IP address if the `.local` hostname does not resolve. All subsequent
+commands run in this SSH session on the Pi, not in Windows PowerShell.
 
-Create `.env` in the project root or in `server/` if you want to define custom values (for example `CHROMIUM_EXECUTABLE`).
+### 2. Put this version of the repository on the Pi
 
-## Run
+Copy the repository version containing this implementation to the Pi, or clone
+it after that version has been published to Git. For a published branch:
 
 ```bash
-cd server
-python main.py
+sudo apt update
+sudo apt install -y git
+git clone --branch YOUR_BRANCH https://github.com/2Obe/kids-react-voice-agent.git kids-voice-agent
+cd kids-voice-agent
+test -f scripts/install.sh
 ```
 
-On first run, the script may ask for manual Google login in the opened browser window.
+Replace `YOUR_BRANCH` with the branch containing the new implementation. Cloning
+does not transfer uncommitted changes from your computer. If you copied the
+repository instead, change into its directory and check that `scripts/install.sh`
+exists before proceeding.
 
-## Raspberry Pi: Auto-start on boot
-
-On Raspberry Pi, run the script automatically with `systemd`.
-
-Create `/etc/systemd/system/kids-voice-agent.service`:
-
-```ini
-[Unit]
-Description=Kids Voice Agent
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=pi
-WorkingDirectory=/home/pi/react-voice-agent/server
-ExecStart=/usr/bin/python3 /home/pi/react-voice-agent/server/main.py
-Restart=always
-RestartSec=5
-Environment=PYTHONUNBUFFERED=1
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Enable and start it:
+### 3. Install and register automatic startup
 
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl enable kids-voice-agent.service
-sudo systemctl start kids-voice-agent.service
-sudo systemctl status kids-voice-agent.service
+sudo bash scripts/install.sh
+sudo systemctl status kids-voice-agent --no-pager
 ```
 
-## Google-side Configuration (Current Makro Implementation)
+The installer creates the Python environment, downloads the offline German model
+and enables startup at boot. Its initial standby is local; live interaction stays
+disabled. Installed configuration lives in `/etc/kids-voice-agent`, so edit those
+files for the service rather than the copies in your checkout.
 
-For the current implementation, configure these items on the Google side:
+### 4. Check the microphone and speaker locally
 
-1. Use a Google account that has access to AI Studio Live.
-2. Open `https://aistudio.google.com/live` once manually and verify login works.
-3. Grant microphone permission in the browser profile used by the script.
-4. If prompted, grant camera permission too (the script requests both).
-5. Keep using the same persistent browser profile (`server/user_data`) so login/session is remembered.
-6. Ensure the Live page and Talk button are available for that account and region.
-7. If login loops or UI controls are not found, re-login manually and retry.
+Stop the service to free its audio devices, then run the local check as the same
+account that normally runs the assistant:
 
-## My current Assistant
-The System message for my current assistant is:
-"Your name is Lexa. Speak in child friendly tone. Omit all critical topics. Always be friendly."
+```bash
+sudo systemctl stop kids-voice-agent
+sudo -u kids-voice-agent /opt/kids-voice-agent/.venv/bin/python /opt/kids-voice-agent/scripts/test_audio.py --config /etc/kids-voice-agent/config.yaml
+```
 
-My setup currently looks like:
-<img width="752" height="1002" alt="image" src="https://github.com/user-attachments/assets/e1a3c1aa-55bc-4730-a0c2-03455ad7b149" />
+Speak during the five-second level check and listen for the test tone. This check
+does not contact Google or save audio. If the wrong device is selected, use the
+printed device list to set `audio.input_device` and `audio.output_device` in:
 
+```bash
+sudoedit /etc/kids-voice-agent/config.yaml
+```
 
-<img width="752" height="1002" alt="image" src="https://github.com/user-attachments/assets/297db9e7-431c-4de9-9f50-8b19253adb28" />
+Keep `default` if it works. Otherwise use the device's displayed name or integer
+index and repeat the check. The service account needs working audio permissions;
+a successful test under your personal login alone does not establish that.
 
+### 5. Configure the Google key and adult testing prerequisites
 
-I am using the following components:
+Create a billed Google project and Gemini API key as described under
+[adult-only live technical testing](#adult-only-live-technical-testing). Edit the
+installed credential file privately:
 
-- Raspberry Pi 5 8GB
-- A USB-Soundcard with integrated Microphone and external Speakers (Bluetooth-Speakers would work as well!)
-- An extra power supply to easily turn the Raspberry on and off.
+```bash
+sudoedit /etc/kids-voice-agent/.env
+```
 
+Set `GEMINI_API_KEY` there. The installer already restricts this file's permissions.
+Do not use the obsolete `server/.env` or paste the key into a shell command.
 
+In `/etc/kids-voice-agent/config.yaml`, keep `privacy.child_mode_enabled: false`.
+Only after reviewing the applicable terms and account/data handling, set
+`adult_testing_enabled`, `adult_terms_verified`, `paid_service_verified` and
+`data_retention_verified` in the `privacy` section to `true`. Edit existing values
+without replacing the complete section or removing its other required fields.
 
-## Notes
+For natural interruptions, verify the speakerphone's actual hardware AEC and set
+`audio.hardware_aec_verified: true`. If AEC is unavailable, leave that declaration
+false and set `conversation.allow_interruptions: false` for adult half-duplex
+testing; you cannot interrupt speech in that mode. Review `budget.daily_limit`
+and `budget.monthly_limit`, initially USD 2 and USD 30, before enabling API use.
 
-- The script uses Playwright with a persistent Chromium profile.
-- If Chromium is installed in a non-standard location, set `CHROMIUM_EXECUTABLE`.
-- If automation fails to find controls, screenshots are saved in `server/` for debugging.
-- This 
+### 6. Validate configuration and enable the assistant
+
+```bash
+sudo -u kids-voice-agent /opt/kids-voice-agent/.venv/bin/python /opt/kids-voice-agent/main.py --config /etc/kids-voice-agent/config.yaml --check-config
+sudo /opt/kids-voice-agent/.venv/bin/python /opt/kids-voice-agent/scripts/admin.py --config /etc/kids-voice-agent/config.yaml enable
+```
+
+Configuration validation does not certify provider authorization or privacy.
+The enable command leaves all other gates in effect. With the service still
+stopped, you can optionally perform this billable adult connection check; it
+sends a greeting request without using the microphone:
+
+```bash
+sudo -u kids-voice-agent /opt/kids-voice-agent/.venv/bin/python /opt/kids-voice-agent/scripts/test_connection.py --config /etc/kids-voice-agent/config.yaml --adult-live-test
+```
+
+### 7. Start the service and talk
+
+```bash
+sudo systemctl start kids-voice-agent
+sudo journalctl -u kids-voice-agent -n 50 --no-pager
+```
+
+Wait for `state=standby`, say **"Hallo Frieda"**, pause for the greeting, then
+speak normally. With verified AEC and interruptions enabled, speak over a response
+to interrupt it. Say **"Stopp"**, **"Tschüss Frieda"** or **"Beende das Gespräch"**
+to end the conversation. After the default three-second cooldown, say the wake
+phrase again to start a new one. Silence and configured limits also end sessions.
+
+If activation is blocked, inspect the journal's `gate=` reason and the relevant
+configuration. An unknown-usage block needs the billing reconciliation described
+below; restarting or deleting the ledger is not a substitute.
+
+### 8. Verify hands-free startup after reboot
+
+```bash
+sudo reboot
+```
+
+After the Pi boots, the service should start without a login. Say the wake phrase
+again. For an optional initial greeting after each service start, change
+`activation.mode` to `automatic` and restart the service. After that conversation
+ends, it returns to wake-phrase standby. The default `wake_word` mode stays quiet
+until addressed. Inspect service status over SSH if it does not become available.
+
+### 9. Change the personality, voice or limits
+
+```bash
+sudoedit /etc/kids-voice-agent/system_prompt.md
+sudoedit /etc/kids-voice-agent/config.yaml
+sudo systemctl restart kids-voice-agent
+```
+
+Edit the prompt for speaking style, `google.voice` for a supported native voice,
+and the conversation/budget sections for limits. Prompt and voice changes apply
+to new sessions; restarting also applies device and wake-model changes. A
+restart ends any active conversation. See the configuration details below for
+settings that specifically require a restart.
+
+### 10. Pause, resume or shut down
+
+Disable conversations while keeping the service in local standby:
+
+```bash
+sudo /opt/kids-voice-agent/.venv/bin/python /opt/kids-voice-agent/scripts/admin.py --config /etc/kids-voice-agent/config.yaml disable
+```
+
+Run the same command with `enable` to allow activation again. To close microphone
+capture completely, use `sudo systemctl stop kids-voice-agent`; resume with
+`sudo systemctl start kids-voice-agent`. Stopping alone does not disable boot
+startup. Use `sudo systemctl disable --now kids-voice-agent` to prevent it, and
+`sudo systemctl enable --now kids-voice-agent` to restore it.
+
+Before removing power, shut the Pi down cleanly:
+
+```bash
+sudo shutdown -h now
+```
+
+## Installation on Raspberry Pi
+
+Use Raspberry Pi OS Lite 64-bit, a reliable power supply, network access, and a
+USB conference speakerphone with hardware acoustic echo cancellation (AEC).
+4 GB RAM or more is recommended. GPIO is used only for the optional status LED.
+
+From the checked-out repository:
+
+```bash
+sudo bash scripts/install.sh
+sudo systemctl status kids-voice-agent
+sudo journalctl -u kids-voice-agent -f
+```
+
+The installer installs PortAudio/ALSA and Python dependencies, creates an
+unprivileged `kids-voice-agent` account in the audio group, downloads the official
+German Vosk model during installation, validates configuration/model vocabulary,
+and enables the service at boot. It does not configure Wi-Fi or SSH; set those
+up through Raspberry Pi OS administration. It never prompts for or prints a key.
+
+| Location | Purpose |
+| --- | --- |
+| `/opt/kids-voice-agent` | Read-only application and virtual environment |
+| `/etc/kids-voice-agent/config.yaml` | Administrator-owned configuration |
+| `/etc/kids-voice-agent/.env` | Credentials, mode 600, service-account owner |
+| `/etc/kids-voice-agent/system_prompt.md` | Editable instructions |
+| `/etc/kids-voice-agent/pricing.yaml` | Dated Google pricing |
+| `/etc/kids-voice-agent/control.json` | Atomic administrator enable/mute controls |
+| `/etc/kids-voice-agent/models` | Offline German model |
+| `/var/lib/kids-voice-agent/usage.json` | Durable usage aggregates and unknown-usage flag |
+
+Reinstallation preserves credentials, prompt, pricing and controls, and keeps
+configuration apart from updating the usage path to the service state directory.
+Review changes to the example configuration manually after upgrading. Audio
+hardware must support mono PCM16 at 16 kHz input and 24 kHz output; use ALSA's
+`default` plug device when the hardware needs sample-rate conversion.
+
+Uninstall the registered service with `sudo bash scripts/uninstall.sh`.
+It retains credentials, code, the service account, models and financial records;
+it does not purge user data or alter repository history.
+
+## Local development and offline verification
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+python main.py --check-config
+python -m unittest discover -s tests -v
+```
+
+For local wake detection, download and extract
+[vosk-model-small-de-0.15](https://alphacephei.com/vosk/models) into `models/`.
+`main.py --check-config` checks YAML, prompt, pricing and an enabled farewell
+file without opening devices or network connections. Starting `main.py` also
+validates the offline model and its wake vocabulary. Paths resolve against the
+configuration file, regardless of the current working directory.
+
+The old browser application and prompt have been removed. Any existing
+`server/.env` and `server/user_data` are preserved as unrelated local data and
+are neither read nor used. The new application reads only `.env` next to its
+configuration file, or the configured environment variable.
+
+## Adult-only live technical testing
+
+Create a dedicated billed Google project with Gemini API access and an API key
+using Google's [authentication instructions](https://ai.google.dev/gemini-api/docs/api-key).
+Limit the key to its required API where supported. API billing is independent
+of consumer Google subscriptions. The implementation uses the official
+`google-genai` SDK, Developer API `v1beta`, and a TLS WebSocket.
+
+```bash
+cp .env.example .env
+chmod 600 .env
+# Edit .env privately; do not put the key in command history.
+```
+
+On the installed Pi use `sudoedit /etc/kids-voice-agent/.env` instead. Review the
+current terms, paid account, data processing and retention, then explicitly set:
+
+```yaml
+privacy:
+  # Keep all other required privacy keys in config.yaml.
+  child_mode_enabled: false
+  adult_testing_enabled: true
+  adult_terms_verified: true
+  paid_service_verified: true
+  data_retention_verified: true
+```
+
+With `allow_interruptions: true`, verify the speakerphone's actual AEC and set
+`audio.hardware_aec_verified: true`. This setting records a hardware test; Python
+does not add software AEC. If unavailable, set `allow_interruptions: false` for
+adult half-duplex testing. In that mode microphone samples during playback and
+its short echo tail are discarded, so speech interruption and local stop during
+playback are unavailable. Child deployment requires verified hardware AEC.
+
+Enable locally with `python scripts/admin.py enable`, or on the installed Pi:
+
+```bash
+sudo /opt/kids-voice-agent/.venv/bin/python /opt/kids-voice-agent/scripts/admin.py --config /etc/kids-voice-agent/config.yaml enable
+```
+
+Enabling does not bypass other gates. Run `python main.py` locally, or use the
+installed service. Say “Hallo Frieda” to activate. `activation.mode: automatic`
+starts one initial conversation after prerequisites and connectivity are ready;
+after termination it waits for the wake phrase. The default is `wake_word`.
+
+```bash
+python scripts/test_audio.py --config config.yaml
+python scripts/test_connection.py --config config.yaml --adult-live-test
+```
+
+Stop the service before standalone checks on the Pi. The audio tool lists devices,
+displays microphone levels, and plays a local tone; it saves no audio. The live
+tool is gated and billable, sends a text greeting without microphone access,
+checks a native audio response, and records usage. It is not part of automated
+tests and was not executed during this implementation.
+
+## Conversation behavior
+
+```mermaid
+stateDiagram-v2
+    [*] --> STARTING
+    STARTING --> STANDBY
+    STANDBY --> CONNECTING: local wake / initial automatic activation
+    CONNECTING --> GREETING: prerequisites verified
+    GREETING --> LISTENING
+    LISTENING --> PROCESSING: user speech
+    PROCESSING --> SPEAKING: native audio
+    SPEAKING --> LISTENING: finished / interruption
+    CONNECTING --> DISCONNECTING: failure / administrative stop
+    LISTENING --> DISCONNECTING: spoken stop / timeout / limit
+    PROCESSING --> DISCONNECTING: spoken stop / timeout / limit
+    SPEAKING --> DISCONNECTING: spoken stop / timeout / limit
+    DISCONNECTING --> STANDBY: close, persist, discard audio, cooldown
+```
+
+Standby makes no Google API requests, maintains no API session and sends no
+microphone data. Capture is bounded in RAM. On activation all standby and
+handshake audio is discarded. The wake detector never runs in wake mode during
+a conversation or farewell/cooldown, preventing the assistant from waking itself.
+
+Gemini performs native speech-to-speech turn-taking and server VAD. Interruptions
+clear queued playback. “Stopp”, “Tschüss Frieda”, “Frieda, hör bitte auf”,
+“Ich möchte nicht mehr reden”, “Beende das Gespräch” and “Bis später” terminate
+through offline German recognition, ephemeral input transcription matching, or
+the sole internal `end_conversation` function. Equivalent natural requests rely
+on the model's function call. No tool can run code, access the web or control
+external devices. Stop requests are never answered with encouragement to continue.
+
+Termination disables transmission, clears playback, closes the WebSocket (also
+canceling generation), persists usage, and returns to standby after cooldown.
+Optional farewell playback requires a supplied local WAV and is disabled by
+default. SIGTERM cancels connecting tasks and releases audio. A few submitted
+samples can remain in the physical device buffer.
+
+Only recognized **user** activity updates inactivity timing. Continuous microphone
+silence and the assistant's own responses do not keep a conversation alive.
+Defaults are 60 seconds inactivity, 20 minutes maximum session, 60 minutes daily.
+Provider limits can end a session sooner: the official guide describes connections
+lasting around ten minutes. Sliding context compression is enabled; session
+resumption is absent. A GoAway ends the conversation and requires another wake
+phrase. See [session management](https://ai.google.dev/gemini-api/docs/live-session).
+
+## Wake phrase and echo control
+
+The chosen alternative to openWakeWord is Vosk's lightweight German speech
+recognizer, with a fully local model path, exact normalized phrase matching,
+word-confidence threshold, reset and cooldown. The official small German model
+is listed for Raspberry Pi and Linux ARM64 is supported by Vosk. The downloaded
+model's vocabulary was checked and contains “hallo” and “frieda”. That is a
+vocabulary check, not an acoustic reliability result.
+
+The full German vocabulary is retained to avoid forcing unrelated speech into
+a tiny wake grammar. `wake_word_sensitivity` ranges from 0 to 1; the minimum
+word-confidence threshold is `1 - sensitivity`. Higher sensitivity admits more
+false activations. Default 0.5 requires tuning with real positive and negative
+audio in the target room. Stop recognition has its own confidence threshold.
+Full-vocabulary recognition uses more CPU than a purpose-trained wake model and
+may reject children's voices, distant speech or unusual pronunciation.
+
+No pretrained German “Hallo Frieda” model is assumed for openWakeWord:
+[its documented pretrained language is English](https://github.com/dscripka/openWakeWord#language-support).
+Changing wake phrases validates every word against the installed Vosk vocabulary
+and fails startup if words are absent. Select another tested German phrase or
+adapt/train the German Vosk dictionary/model; YAML cannot add pronunciations.
+Model downloads happen only during installation.
+
+## Configuration and administration
+
+All settings are defined in `config.yaml`. Unknown keys, unsupported models or
+voices, invalid formats, nonfinite limits and content logging/storage are
+rejected. The reviewed model is `gemini-2.5-flash-native-audio-preview-12-2025`;
+the default native voice is `Kore`. It remains listed in Google's current model
+and pricing documentation. Another model requires reviewing its features,
+pricing and SDK schema and updating the explicit model allowlist and tests.
+Voice options use the documented prebuilt native voice list. German is instructed
+through the prompt; no unsupported native-audio `language_code` is sent.
+
+Configuration is reread between activations and while active. Any YAML change
+during a session ends it. Prompt and voice changes apply to the next session.
+Devices, activation settings/model, LED, ledger/control paths, pricing path and
+timezone require a service restart. Invalid config stops active transmission
+and blocks activation. Changes to price contents also require a restart. External
+prompt contents are read when opening each session.
+
+Use SSH and `sudoedit` for configuration, and `scripts/admin.py disable`, `mute`,
+`unmute`, or `enable` for atomic control updates. Include the installed `--config`
+path as in the example above. Control is checked before each audio send and by
+a 250 ms supervisor. Missing/malformed controls fail closed. Software mute blocks
+local analysis and API transmission; capture remains open for standby. Stop the
+service or use a hardware microphone mute switch when capture itself must cease.
+
+`sudo systemctl stop kids-voice-agent` stops capture and API use. Logs contain
+fixed state/reason codes, exception class names, and optional aggregate cost;
+no conversation text, raw SDK messages, audio or credentials. Protect system
+access and do not enable third-party HTTP/SDK debug logging.
+
+The optional LED requires `requirements-led.txt`, safe resistor/LED wiring and
+GPIO permissions. It lights whenever the microphone is open, including standby.
+On the installed Pi, install those extras into `/opt/kids-voice-agent/.venv`, add
+the account to the `gpio` group, add `SupplementaryGroups=audio gpio` through
+`systemctl edit`, and configure `status_led.enabled`. Pi 5 uses lgpio. This hardware
+path is untested.
+
+## Usage and financial controls
+
+`pricing.yaml` records the source, applicable date and verification date (2026-11-30). Published
+paid prices per million tokens are USD 0.50 input text, 3.00 input audio, 2.00
+output text including thinking, and 12.00 output audio. Defaults of **USD 2/day
+and USD 30/month are configurable limits**, not operating-cost predictions.
+[Google pricing](https://ai.google.dev/gemini-api/docs/pricing#gemini-2.5-flash-native-audio)
+must be rechecked before a live deployment or changing models.
+
+Each usage report contributes input/output modality counts, cached-token subset,
+thoughts and tool-prompt counts. Full input/context is charged per report; cached
+tokens are tracked without adding them a second time, with no undocumented
+discount. Thoughts are conservatively charged separately at the text output rate,
+and tool prompt tokens at the highest input rate. Inconsistent or unsupported
+metadata immediately blocks further use. If a provider release repeats or sends
+cumulative reports, totals can overcount; these are conservative estimates and
+must be reconciled with Google billing, not represented as an invoice.
+
+An additional USD 0.10 per activated session is retained as a visible
+`reserved_usd` allowance for delayed/final usage and included in `usd` totals.
+The same headroom must remain before starting/continuing. A reporting timeout
+ends sessions with missing metadata. JSON checkpoints use atomic replacement,
+fsync, a process lock, daily buckets in Europe/Berlin, and an in-flight marker.
+Elapsed time crossing local midnight is split between dates. Restart after an
+unfinished session, absent reports, unpriced usage or an active connection error
+sets a persistent unknown-usage block. Do not delete the ledger to clear it.
+
+Network failures before opening an API session can retry the initial automatic
+startup with bounded exponential delay. An interrupted billable session returns
+to standby and requires administrator reconciliation if cost is uncertain. This
+fail-closed behavior can prevent immediate recovery after Wi-Fi loss.
+
+After stopping the daemon and checking the provider's final billing records:
+
+```bash
+python scripts/admin.py --config config.yaml usage
+python scripts/admin.py --config config.yaml reconcile --additional-usd 0.12 --billing-verified
+```
+
+Supply the verified missing cost rather than the example amount. Reconciliation
+adds a conservative charge to today's budget and clears the unknown flag; it
+does not rewrite historical invoices. An application allowance cannot guarantee
+a provider billing cap: metadata delays, context charges, in-flight generation,
+close latency, taxes, price changes and other clients can exceed it. Use a
+dedicated project and provider quotas/alerts as appropriate; budget alerts are
+not hard spending caps.
+
+## Verification
+
+See [hardware acceptance](docs/hardware_acceptance.md) for all 30 Pi checks and
+[implementation report](docs/implementation_report.md) for completed verification
+and remaining work. Automated tests use fake audio and mocked API messages.
+Physical Pi boot, systemd deployment, real-time acoustics and authorized live
+Google calls have not been verified in this Windows workspace.

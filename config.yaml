@@ -1,0 +1,89 @@
+agent:
+  name: Frieda
+  language: de
+  target_age_min: 5
+  target_age_max: 10
+  system_prompt_path: system_prompt.md
+google:
+  provider: google
+  api: gemini_live
+  model: gemini-2.5-flash-native-audio-preview-12-2025
+  voice: Kore
+  api_key_env: AIzaSyAxQuJWaQaaMHACXpDApbVzQT9CmXR_Rog
+audio:
+  input_device: default
+  output_device: default
+  input_sample_rate: 16000
+  output_sample_rate: 24000
+  channels: 1
+  output_volume: 0.7
+  echo_cancellation: hardware
+  hardware_aec_verified: false
+activation:
+  mode: wake_word
+  wake_word: Hallo Frieda
+  wake_word_engine: vosk
+  wake_word_sensitivity: 0.5
+  wake_word_model_path: models/vosk-model-small-de-0.15
+  activation_cooldown_seconds: 3
+conversation:
+  automatic_greeting: true
+  allow_interruptions: true
+  voice_termination_enabled: true
+  max_session_minutes: 20
+  inactivity_timeout_seconds: 60
+  max_daily_minutes: 60
+termination:
+  local_stop_detection_enabled: true
+  local_stop_confidence: 0.7
+  farewell_message_enabled: false
+  farewell_audio_path: assets/farewell.wav
+status_led:
+  enabled: false
+  gpio_pin: 27
+budget:
+  enabled: true
+  currency: USD
+  daily_limit: 2.0
+  monthly_limit: 30.0
+  timezone: Europe/Berlin
+  enforce_usage_limits: true
+  stop_on_unknown_usage: true
+  pricing_path: pricing.yaml
+  reporting_reserve_usd: 0.10
+  usage_report_timeout_seconds: 60
+privacy:
+  save_audio: false
+  save_transcripts: false
+  persistent_memory: false
+  child_mode_enabled: false
+  adult_testing_enabled: false
+  adult_terms_verified: false
+  paid_service_verified: false
+  provider_authorization_verified: false
+  provider_authorization_reference: ""
+  data_retention_verified: false
+  parental_approval_verified: false
+  legal_review_verified: false
+safety:
+  require_provider_authorization: true
+  require_verified_privacy_configuration: true
+  require_parental_approval: true
+  external_tools_enabled: false
+  web_access_enabled: false
+  purchases_enabled: false
+  personal_data_collection_enabled: false
+network:
+  reconnect_enabled: true
+  reconnect_initial_delay_seconds: 2
+  reconnect_max_delay_seconds: 60
+  connection_timeout_seconds: 15
+logging:
+  level: INFO
+  log_conversation_content: false
+  log_audio: false
+  log_api_usage: true
+administration:
+  control_path: control.json
+  usage_path: state/usage.json
+

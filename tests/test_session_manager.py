@@ -1,0 +1,213 @@
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+from safety_manager import GateClosed
+from session_manager import SessionManager, State
+from tests.helpers import Audio, Client, Detector, config_at, content, message, metadata, until
+from usage_tracker import UsageTracker, atomic_json
+
+
+class SessionTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.config = config_at(Path(self.temp.name))
+        self.audio, self.detector, self.client = Audio(), Detector(), Client()
+        self.usage = UsageTracker(self.config)
+        self.clock = 100.0
+        self.manager = SessionManager(self.config, self.audio, self.detector, self.client,
+                                      self.usage, monotonic=lambda: self.clock)
+        self.task = None
+
+    async def asyncTearDown(self):
+        self.manager.request_shutdown()
+        if self.task:
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+
+    async def start(self):
+        self.task = asyncio.create_task(self.manager.converse())
+        await until(lambda: self.manager.active)
+        await self.client.queue.put(message(usage_metadata=metadata()))
+        await until(lambda: self.usage.reported)
+
+    async def finish(self):
+        await asyncio.wait_for(self.task, timeout=2)
+        self.assertEqual(self.manager.state, State.STANDBY)
+        self.assertEqual(self.client.closes, 1)
+        self.assertFalse(self.manager.active)
+        self.assertFalse(self.usage.active)
+
+    async def test_standby_has_no_google_session_or_transmission(self):
+        self.task = asyncio.create_task(self.manager.run())
+        await asyncio.sleep(.03)
+        self.assertEqual(self.client.opens, 0)
+        self.assertEqual(self.client.sent, [])
+        self.manager.request_shutdown()
+        # read may wait for a frame; real microphone callbacks supply continuously.
+        await self.audio.frames.put(b"standby")
+        await asyncio.wait_for(self.task, 2)
+
+    async def test_function_stop_closes_clears_and_cannot_execute_external_tools(self):
+        await self.start()
+        await self.client.queue.put(message(tool_call=NS(function_calls=[NS(name="end_conversation")]),
+                                           server_content=content(model_turn=NS(parts=[NS(inline_data=NS(data=b"do not play", mime_type="audio/pcm;rate=24000"))]))))
+        await self.finish()
+        self.assertEqual(self.manager.reason, "voice_stop")
+        self.assertEqual(self.audio.output, [])
+        self.assertGreater(self.audio.cleared, 0)
+
+    async def test_streams_only_new_frames_and_returns_after_voice_stop(self):
+        await self.audio.frames.put(b"standby private audio")
+        await self.start()
+        await self.audio.frames.put(b"active pcm")
+        await until(lambda: bool(self.client.sent))
+        self.assertEqual(self.client.sent, [b"active pcm"])
+        await self.client.queue.put(message(server_content=content(input_transcription=NS(text="Stopp."))))
+        await self.finish()
+        self.assertEqual(self.manager.reason, "voice_stop")
+
+    async def test_local_stop_works_without_remote_response(self):
+        await self.start()
+        self.detector.event = "stop"
+        await self.audio.frames.put(b"local stop pcm")
+        await self.finish()
+        self.assertEqual(self.client.sent, [])
+        self.assertEqual(self.manager.reason, "voice_stop")
+
+    async def test_barge_in_discards_playback_and_processes_multiple_audio_parts(self):
+        await self.start()
+        parts = [NS(inline_data=NS(data=value, mime_type="audio/pcm;rate=24000")) for value in (b"a", b"b")]
+        await self.client.queue.put(message(server_content=content(model_turn=NS(parts=parts))))
+        await until(lambda: len(self.audio.output) == 2)
+        count = self.audio.cleared
+        await self.client.queue.put(message(server_content=content(interrupted=True)))
+        await until(lambda: self.audio.cleared > count)
+        self.assertEqual(self.manager.state, State.LISTENING)
+        self.manager.request_stop("voice_stop")
+        await self.finish()
+
+    async def test_timeout_and_duration_conditions(self):
+        await self.start()
+        self.clock += 61
+        await self.finish()
+        self.assertEqual(self.manager.reason, "inactivity_timeout")
+
+    async def test_session_limit(self):
+        await self.start()
+        self.clock += 1201
+        await self.finish()
+        self.assertEqual(self.manager.reason, "session_duration_limit")
+
+    async def test_administration_revocation_stops_existing_session(self):
+        await self.start()
+        atomic_json(self.config.path(self.config.administration.control_path), {"enabled": False, "microphone_muted": False})
+        await self.finish()
+        self.assertEqual(self.manager.reason, "administrative_stop")
+
+    async def test_privacy_gates_are_checked_before_socket_creation(self):
+        self.config.privacy.data_retention_verified = False
+        with self.assertRaises(GateClosed):
+            await self.manager.converse()
+        self.assertEqual(self.client.opens, 0)
+
+    async def test_budget_limit_stops_before_audio_in_same_message(self):
+        await self.start()
+        await self.client.queue.put(message(usage_metadata=metadata(output_audio=1_000_000),
+            server_content=content(model_turn=NS(parts=[NS(inline_data=NS(data=b"blocked", mime_type="audio/pcm"))]))))
+        await self.finish()
+        self.assertEqual(self.manager.reason, "budget_limit")
+        self.assertEqual(self.audio.output, [])
+
+    async def test_provider_go_away_returns_to_standby(self):
+        await self.start()
+        await self.client.queue.put(message(go_away=NS(time_left="10s")))
+        await self.finish()
+        self.assertEqual(self.manager.reason, "provider_session_limit")
+
+    async def test_network_failure_marks_usage_unknown_and_does_not_log_error_contents(self):
+        await self.start()
+        with self.assertLogs("voice_agent", level="WARNING") as captured:
+            await self.client.queue.put(RuntimeError("secret request content"))
+            await self.finish()
+        self.assertNotIn("secret request content", " ".join(captured.output))
+        self.assertTrue(self.usage.data["unknown_usage"])
+
+    async def test_preconnection_network_failure_can_retry_without_unknown_charge(self):
+        self.client.network_error = True
+        result = await self.manager.converse()
+        self.assertFalse(result)
+        self.assertFalse(self.usage.data["unknown_usage"])
+        self.assertEqual(self.client.opens, 0)
+
+    async def test_shutdown_stops_transmission(self):
+        await self.start()
+        self.manager.request_shutdown()
+        await self.audio.frames.put(b"never send")
+        await self.finish()
+        self.assertEqual(self.client.sent, [])
+
+    async def test_automatic_activation_happens_once(self):
+        self.config.activation.mode = "automatic"
+        self.task = asyncio.create_task(self.manager.run())
+        await until(lambda: self.manager.active)
+        await self.client.queue.put(message(usage_metadata=metadata()))
+        await until(lambda: self.usage.reported)
+        await self.client.queue.put(message(tool_call=NS(function_calls=[NS(name="end_conversation")])))
+        await until(lambda: self.manager.state == State.STANDBY)
+        await asyncio.sleep(.05)
+        self.assertEqual(self.client.opens, 1)
+
+    async def test_daily_usage_exhaustion_stops_active_session(self):
+        await self.start()
+        self.usage.entry()["seconds"] = 3600
+        await self.finish()
+        self.assertEqual(self.manager.reason, "daily_duration_limit")
+
+    async def test_stalled_usage_reporting_blocks_future_activation(self):
+        await self.start()
+        self.config.conversation.inactivity_timeout_seconds = 1000
+        self.clock += 61
+        await self.finish()
+        self.assertEqual(self.manager.reason, "usage_reporting_timeout")
+        self.assertTrue(self.usage.data["unknown_usage"])
+
+    async def test_unknown_tool_is_never_executed(self):
+        await self.start()
+        await self.client.queue.put(message(tool_call=NS(function_calls=[NS(name="execute_code")])))
+        await self.finish()
+        self.assertEqual(self.manager.reason, "unsupported_tool")
+
+    async def test_invalid_reload_ends_active_session(self):
+        await self.start()
+        def invalid():
+            raise ValueError("bad private configuration")
+        self.manager.reload_config = invalid
+        await self.finish()
+        self.assertEqual(self.manager.reason, "configuration_invalid")
+
+    async def test_speaking_does_not_reset_user_inactivity(self):
+        await self.start()
+        await self.client.queue.put(message(server_content=content(model_turn=NS(parts=[NS(
+            inline_data=NS(data=b"speaking", mime_type="audio/pcm;rate=24000"))]))))
+        await until(lambda: self.manager.state == State.SPEAKING)
+        self.clock += 61
+        await self.finish()
+        self.assertEqual(self.manager.reason, "inactivity_timeout")
+
+    async def test_new_wake_can_start_after_a_completed_conversation(self):
+        await self.start()
+        self.manager.request_stop("voice_stop")
+        await self.finish()
+        self.task = asyncio.create_task(self.manager.converse())
+        await until(lambda: self.manager.active)
+        await self.client.queue.put(message(usage_metadata=metadata()))
+        await until(lambda: self.usage.reported)
+        self.manager.request_stop("voice_stop")
+        await asyncio.wait_for(self.task, 2)
+        self.assertEqual(self.client.opens, 2)
+        self.assertEqual(self.client.closes, 2)
+

@@ -1,0 +1,13 @@
+.env
+server/.env
+server/user_data/
+server/__pycache__/
+.venv/
+.test-deps*/
+__pycache__/
+*.py[cod]
+.coverage
+state/
+models/
+*.log
+

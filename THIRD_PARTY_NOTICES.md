@@ -1,27 +1,27 @@
-# Third-Party Notices
+# Third-party notices
 
-This project includes or depends on third-party software components.
+| Component | License | Source |
+| --- | --- | --- |
+| google-genai | Apache-2.0 | https://github.com/googleapis/python-genai |
+| pydantic | MIT | https://github.com/pydantic/pydantic |
+| PyYAML | MIT | https://github.com/yaml/pyyaml |
+| python-dotenv | BSD-3-Clause | https://github.com/theskumar/python-dotenv |
+| NumPy | BSD-3-Clause | https://github.com/numpy/numpy |
+| sounddevice | MIT | https://github.com/spatialaudio/python-sounddevice |
+| Vosk | Apache-2.0 | https://github.com/alphacep/vosk-api |
+| vosk-model-small-de-0.15 | Apache-2.0 | https://alphacephei.com/vosk/models |
+| tzdata | Apache-2.0 package; public-domain IANA database | https://github.com/python/tzdata |
+| gpiozero (optional) | BSD-3-Clause | https://github.com/gpiozero/gpiozero |
+| lgpio (optional) | Unlicense | https://github.com/joan2937/lg |
 
-## Python dependencies currently used by this repository
+PortAudio, ALSA and system packages retain their own licenses. Transitive Python
+packages retain the licenses in their metadata. No third-party model is committed;
+installation downloads the official German Vosk model.
 
-- `playwright`  
-  License: Apache License 2.0  
-  Source: https://github.com/microsoft/playwright
+Google service terms are independent of software licenses:
 
-- `python-dotenv`  
-  License: BSD 3-Clause "New" or "Revised" License  
-  Source: https://github.com/theskumar/python-dotenv
+- [Gemini API terms](https://ai.google.dev/gemini-api/terms)
+- [Google API terms](https://developers.google.com/terms)
+- [Google Cloud service-specific terms](https://cloud.google.com/terms/service-terms)
 
-## Service terms (not open-source licenses)
-
-This project automates usage of Google AI Studio Live and may interact with other hosted AI services.
-
-- Google AI Studio / Gemini API Terms: https://ai.google.dev/terms
-- Google APIs Terms of Service: https://developers.google.com/terms
-- OpenAI Terms of Use: https://openai.com/policies/terms-of-use
-- OpenAI Service Terms: https://openai.com/policies/service-terms
-
-Important:
-- Open-source licenses in this repository apply to this codebase.
-- External platform terms still apply when using their services.
-- For children-focused or production use, review applicable legal/privacy requirements in your jurisdiction.
+See the deployment gate in README.md before live testing or child deployment.
