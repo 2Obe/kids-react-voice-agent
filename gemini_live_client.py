@@ -25,7 +25,7 @@ def live_config(config: Config) -> dict:
         "input_audio_transcription": {},
         "tools": [{"function_declarations": [END_TOOL]}],
         "realtime_input_config": {
-            "automatic_activity_detection": {"disabled": False, "silence_duration_ms": 700,
+            "automatic_activity_detection": {"disabled": False, "silence_duration_ms": 2000,
                                              "prefix_padding_ms": 300},
             "activity_handling": ("START_OF_ACTIVITY_INTERRUPTS" if config.conversation.allow_interruptions
                                   else "NO_INTERRUPTION"),
