@@ -2,7 +2,7 @@
 import argparse
 import json
 import sys
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -38,14 +38,17 @@ def main():
         else:
             if not args.billing_verified or args.additional_usd is None:
                 parser.error("Reconcile requires --billing-verified and --additional-usd")
-            additional = Decimal(args.additional_usd)
+            try:
+                additional = Decimal(args.additional_usd)
+            except InvalidOperation:
+                parser.error("Additional cost must be a number in USD, such as 0 or 0.12")
             if not additional.is_finite() or additional < 0:
                 parser.error("Additional cost must be finite and nonnegative")
             entry = usage.entry()
             entry["usd"] = str(Decimal(entry["usd"]) + additional)
             usage.data["unknown_usage"] = False
             usage.save()
-            print("Missing cost charged conservatively to today's budget; unknown-usage block cleared.")
+            print("Billing adjustment recorded; usage estimates marked reconciled.")
 
 
 if __name__ == "__main__":

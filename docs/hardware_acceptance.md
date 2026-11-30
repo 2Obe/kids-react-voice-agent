@@ -22,15 +22,15 @@ record child audio or conversations for these checks.
 | T12 | Set short max session duration | Conversation terminates at the upper bound |
 | T13 | Seed aggregate near daily duration limit | Active session stops and new activation blocked |
 | T14 | Seed aggregate near monthly budget | API use prevented with reserve; document delayed-cost overshoot |
-| T15 | Disconnect network before/during session | No standby uploads; active failure closes and uncertain usage locks activation |
-| T16 | Restore network | Automatic startup retries; wake mode reactivates if ledger known; unknown usage needs reconciliation |
-| T17 | Restart Pi during/after conversation | Aggregates persist; unfinished session produces unknown-usage block |
+| T15 | Disconnect network before/during session | No standby uploads; active failure closes and incomplete accounting is recorded without locking activation |
+| T16 | Restore network | Automatic startup retries; a new wake phrase can reactivate if prerequisites and recorded usage limits permit |
+| T17 | Restart Pi during/after conversation | Aggregates persist; unfinished accounting is marked incomplete without blocking new conversations |
 | T18 | Edit external system prompt | Next session uses new instructions without storing conversation |
 | T19 | Change supported configured voice | Current session ends; next activation uses selected voice |
 | T20 | Disable with SSH admin command | Current transmission stops; future activation blocked |
 | T21 | Revoke privacy/provider declaration | Active session ends and future live access blocked |
 | T22 | Inspect journal/filesystem | No audio, transcripts, API keys, raw SDK errors or request URLs |
-| T23 | Kill application process | systemd restarts it; unfinished accounting blocks unreviewed spend |
+| T23 | Kill application process | systemd restarts it; aggregates persist and incomplete estimates do not lock activation |
 | T24 | Inspect standby network traffic externally | No Google API requests or microphone uploads |
 | T25 | Let assistant speak at intended volume | AEC prevents self-responses and false speech activity |
 | T26 | Have assistant say wake phrase | No second session; detector remains in conversation mode |

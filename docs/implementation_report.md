@@ -108,7 +108,8 @@ A visible per-session reserve accounts conservatively for final/delayed reportin
 Daily/monthly limits and daily interaction duration are checked continuously.
 Aggregates use calendar days in Europe/Berlin; elapsed time is split at midnight.
 Atomic fsync checkpoints and an in-flight marker survive restart. Unfinished,
-unpriced or uncertain use blocks new sessions until administrator reconciliation.
+unpriced or uncertain use is marked in the ledger for accounting, without
+blocking subsequent sessions. Reconciliation is an optional accounting adjustment.
 No application limit is represented as a guaranteed provider billing cap.
 
 ## Verification results
@@ -133,7 +134,7 @@ tests passed, including SDK prompt-only reports with omitted output counters,
 missing modality/direction breakdowns, empty-report watchdog behavior, sanitized
 rejection diagnostics and greeting audio playback with sparse metadata. These
 checks used mocked sessions, not a live API or physical speakers. Existing
-unknown-usage holds are preserved and still require billing reconciliation.
+incomplete-usage records are preserved; they no longer lock activation.
 
 A subsequent RuntimeError investigation identified two local audio risks: known
 PortAudio buffer-gap/priming flags permanently disabled capture, and generated
@@ -145,7 +146,17 @@ codes now include a safe task stage in the final session log. 56 targeted audio,
 session, usage and SDK regression tests passed. The original RuntimeError message
 was not retained, so its precise cause cannot be established retrospectively;
 real laptop playback and Pi hardware still need verification. No existing usage
-hold was cleared and no live API session was opened during these checks.
+records were removed and no live API session was opened during these checks.
+
+The automatic unknown-usage lockout and its configuration option have been
+removed at the user's request. Existing `unknown_usage` flags remain informational
+and no longer require a billing confirmation to resume conversations. Usage
+records, reserves, spending limits, time limits and deployment gates are retained.
+Optional reconciliation remains available for correcting accounting totals, with
+clear command-line validation for invalid amounts. 62 targeted usage, session,
+admin, audio and SDK tests passed, including reactivation with a previously
+persisted incomplete-usage flag and after a failed session, preserving old totals,
+and continued enforcement of spending and duration limits.
 
 ## Remaining verification and blockers
 
@@ -158,8 +169,8 @@ connection check is provided but has not been run with an authorized account.
 Hardware AEC is externally supplied; setting a flag cannot implement it. Without
 verified AEC, adult tests can use half duplex with interruptions disabled. A
 farewell recording is optional and not bundled. Provider session limits may end
-a conversation early, and conservative unknown-cost handling can require manual
-reconciliation after a network interruption.
+a conversation early. Network or API failures terminate the current session;
+another wake phrase can activate it again if the usual prerequisites permit.
 
 **Child-facing deployment remains blocked.** No Google authorization covering
 the intended under-18 use, customer agreement, retention verification, parental

@@ -283,3 +283,26 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("error_code=microphone_stalled", logged)
         self.assertIn("error_stage=microphone_sender", logged)
 
+    async def test_existing_unknown_usage_does_not_prevent_activation(self):
+        self.usage.mark_unknown()
+        await self.start()
+        self.assertTrue(self.manager.active)
+        self.manager.request_stop("voice_stop")
+        await self.finish()
+        self.assertTrue(self.usage.data["unknown_usage"])
+
+    async def test_new_conversation_can_follow_a_failed_session_without_reconciliation(self):
+        await self.start()
+        with self.assertLogs("voice_agent", level="WARNING"):
+            await self.client.queue.put(RuntimeError("simulated connection failure"))
+            await self.finish()
+        self.assertTrue(self.usage.data["unknown_usage"])
+        self.task = asyncio.create_task(self.manager.converse())
+        await until(lambda: self.manager.active)
+        await self.client.queue.put(message(usage_metadata=metadata()))
+        await until(lambda: self.usage.reported)
+        self.manager.request_stop("voice_stop")
+        await asyncio.wait_for(self.task, 2)
+        self.assertEqual(self.client.opens, 2)
+        self.assertEqual(self.client.closes, 2)
+

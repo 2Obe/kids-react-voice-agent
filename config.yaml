@@ -48,7 +48,6 @@ budget:
   monthly_limit: 5.0
   timezone: Europe/Berlin
   enforce_usage_limits: true
-  stop_on_unknown_usage: true
   pricing_path: pricing.yaml
   reporting_reserve_usd: 0.10
   usage_report_timeout_seconds: 60

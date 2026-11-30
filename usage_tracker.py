@@ -1,4 +1,4 @@
-"""Atomic local aggregate ledger; unknown charges block further live sessions."""
+"""Atomic aggregate ledger; incomplete usage is recorded without locking access."""
 from __future__ import annotations
 
 import json
@@ -145,8 +145,6 @@ class UsageTracker:
         return Decimal(daily["usd"]), monthly, daily["seconds"]
 
     def check(self):
-        if self.data["unknown_usage"]:
-            raise GateClosed("unknown_usage_requires_reconciliation")
         daily, monthly, seconds = self.totals()
         c, b = self.config.conversation, self.config.budget
         if b.enforce_usage_limits and seconds >= c.max_daily_minutes * 60:

@@ -92,7 +92,6 @@ class Budget(Section):
     monthly_limit: Positive
     timezone: str
     enforce_usage_limits: bool
-    stop_on_unknown_usage: Literal[True]
     pricing_path: str
     reporting_reserve_usd: Positive
     usage_report_timeout_seconds: Positive

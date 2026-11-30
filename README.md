@@ -153,8 +153,8 @@ to end the conversation. After the default three-second cooldown, say the wake
 phrase again to start a new one. Silence and configured limits also end sessions.
 
 If activation is blocked, inspect the journal's `gate=` reason and the relevant
-configuration. An unknown-usage block needs the billing reconciliation described
-below; restarting or deleting the ledger is not a substitute.
+configuration. Incomplete usage estimates do not prevent another activation;
+recorded spending and time limits still apply.
 
 ### 8. Verify hands-free startup after reboot
 
@@ -467,7 +467,7 @@ omitted by the Google SDK. Missing modality details are retained as unclassified
 tokens and charged at the highest input or output rate; tokens without a known
 direction use the highest overall rate. Empty reports do not reset the reporting
 timeout. Contradictory counts, invalid counters or unsupported explicit modalities
-block further use. Rejection logs include a fixed reason code without the raw
+end the current session. Rejection logs include a fixed reason code without the raw
 report. If a provider release repeats or sends
 cumulative reports, totals can overcount; these are conservative estimates and
 must be reconciled with Google billing, not represented as an invoice.
@@ -479,29 +479,34 @@ ends sessions with missing metadata. JSON checkpoints use atomic replacement,
 fsync, a process lock, daily buckets in Europe/Berlin, and an in-flight marker.
 Elapsed time crossing local midnight is split between dates. Restart after an
 unfinished session, absent reports, unpriced usage or an active connection error
-sets a persistent unknown-usage block. Do not delete the ledger to clear it.
+marks estimates as incomplete in the ledger's `unknown_usage` field. This is
+informational: it does not block new conversations or require reconciliation.
+Existing ledgers containing that flag work without any manual changes, and all
+recorded charges, reserves and duration totals remain intact.
 
-If a previous run ended with `reason=unpriced_usage`, updating the parser does
-not remove its existing unknown-usage block. Stop the application, verify the
-missing cost in Google billing, then use the reconciliation command below before
-restarting. Do not clear the flag simply to retry a conversation. Local audio
-device checks can still run without an API session.
+The former `budget.stop_on_unknown_usage` option has been removed. The checkout's
+configuration is updated; remove that key from any separately installed config
+when upgrading. Restart the application to use the new behavior. Do not delete
+usage records to recover from a failed session.
 
 Network failures before opening an API session can retry the initial automatic
 startup with bounded exponential delay. An interrupted billable session returns
-to standby and requires administrator reconciliation if cost is uncertain. This
-fail-closed behavior can prevent immediate recovery after Wi-Fi loss.
+to standby. A new wake phrase can start another session when the network,
+deployment prerequisites and recorded usage limits permit it.
 
-After stopping the daemon and checking the provider's final billing records:
+Optional accounting adjustment, after stopping the daemon and checking the
+provider's final billing records:
 
 ```bash
 python scripts/admin.py --config config.yaml usage
 python scripts/admin.py --config config.yaml reconcile --additional-usd 0.12 --billing-verified
 ```
 
-Supply the verified missing cost rather than the example amount. Reconciliation
-adds a conservative charge to today's budget and clears the unknown flag; it
-does not rewrite historical invoices. An application allowance cannot guarantee
+Supply the verified missing cost rather than the example amount. This optional
+command adds a charge to today's budget and marks estimates reconciled; it is
+not needed to resume conversations and does not rewrite historical invoices.
+Spending limits use the recorded estimates, which may omit unreported charges.
+An application allowance cannot guarantee
 a provider billing cap: metadata delays, context charges, in-flight generation,
 close latency, taxes, price changes and other clients can exceed it. Use a
 dedicated project and provider quotas/alerts as appropriate; budget alerts are

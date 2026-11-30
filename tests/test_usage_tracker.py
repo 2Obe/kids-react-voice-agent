@@ -39,22 +39,45 @@ class UsageTests(unittest.TestCase):
         self.usage.record(metadata())
         self.assertEqual(self.usage.session_cost, Decimal("0.1") + 2 * first)
 
-    def test_unsupported_modality_blocks_next_session(self):
+    def test_unsupported_modality_ends_current_session_without_locking_next(self):
         self.usage.begin()
         m = metadata()
         m.prompt_tokens_details = [NS(modality="VIDEO", token_count=15)]
         with self.assertRaises(GateClosed):
             self.usage.record(m)
-        with self.assertRaises(GateClosed):
-            self.usage.check()
+        self.assertTrue(self.usage.data["unknown_usage"])
+        self.usage.check()
 
-    def test_crash_and_missing_metadata_fail_closed_across_restart(self):
+    def test_crash_and_missing_metadata_do_not_lock_future_sessions(self):
         self.usage.begin()
         restored = UsageTracker(self.config, now=lambda: self.now)
-        with self.assertRaises(GateClosed):
-            restored.check()
-        self.usage.finish()
-        self.assertTrue(self.usage.data["unknown_usage"])
+        self.assertTrue(restored.data["unknown_usage"])
+        restored.check()
+        restored.begin()
+        self.assertTrue(restored.active)
+        restored.finish()
+        self.assertTrue(restored.data["unknown_usage"])
+        restored.check()
+
+    def test_existing_unknown_usage_flag_preserves_records_without_blocking(self):
+        self.usage.entry()["usd"] = "0.201514"
+        self.usage.entry()["tokens"] = {"input_text": 100}
+        self.usage.mark_unknown()
+        restored = UsageTracker(self.config, now=lambda: self.now)
+        restored.check()
+        self.assertEqual(restored.totals()[0], Decimal("0.201514"))
+        self.assertEqual(restored.entry()["tokens"], {"input_text": 100})
+        self.assertTrue(restored.data["unknown_usage"])
+
+    def test_incomplete_estimates_still_enforce_budget_and_duration(self):
+        self.usage.mark_unknown()
+        self.usage.entry()["usd"] = "1.95"
+        with self.assertRaisesRegex(GateClosed, "budget_limit"):
+            self.usage.check()
+        self.usage.entry()["usd"] = "0"
+        self.usage.entry()["seconds"] = 3600
+        with self.assertRaisesRegex(GateClosed, "daily_duration_limit"):
+            self.usage.check()
 
     def test_daily_duration_and_monthly_budget_enforced(self):
         self.usage.entry()["seconds"] = 3600
