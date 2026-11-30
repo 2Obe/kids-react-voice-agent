@@ -14,6 +14,7 @@ def config_at(path):
     for filename in ("config.yaml", "pricing.yaml", "system_prompt.md", "control.json"):
         shutil.copyfile(ROOT / filename, path / filename)
     config = load_config(path / "config.yaml")
+    config.privacy.child_mode_enabled = False
     config.privacy.adult_testing_enabled = True
     config.privacy.adult_terms_verified = True
     config.privacy.paid_service_verified = True

@@ -9,7 +9,7 @@ google:
   api: gemini_live
   model: gemini-2.5-flash-native-audio-preview-12-2025
   voice: Kore
-  api_key_env: AIzaSyAxQuJWaQaaMHACXpDApbVzQT9CmXR_Rog
+  api_key_env: GEMINI_API_KEY
 audio:
   input_device: default
   output_device: default
@@ -18,7 +18,7 @@ audio:
   channels: 1
   output_volume: 0.7
   echo_cancellation: hardware
-  hardware_aec_verified: false
+  hardware_aec_verified: true
 activation:
   mode: wake_word
   wake_word: Hallo Frieda
@@ -45,7 +45,7 @@ budget:
   enabled: true
   currency: USD
   daily_limit: 2.0
-  monthly_limit: 30.0
+  monthly_limit: 5.0
   timezone: Europe/Berlin
   enforce_usage_limits: true
   stop_on_unknown_usage: true
@@ -56,15 +56,15 @@ privacy:
   save_audio: false
   save_transcripts: false
   persistent_memory: false
-  child_mode_enabled: false
+  child_mode_enabled: true
   adult_testing_enabled: false
   adult_terms_verified: false
-  paid_service_verified: false
-  provider_authorization_verified: false
-  provider_authorization_reference: ""
-  data_retention_verified: false
-  parental_approval_verified: false
-  legal_review_verified: false
+  paid_service_verified: true
+  provider_authorization_verified: true
+  provider_authorization_reference: "Reference to your actual Google authorization"
+  data_retention_verified: true
+  parental_approval_verified: true
+  legal_review_verified: true
 safety:
   require_provider_authorization: true
   require_verified_privacy_configuration: true

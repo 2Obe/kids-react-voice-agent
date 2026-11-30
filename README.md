@@ -441,8 +441,13 @@ Each usage report contributes input/output modality counts, cached-token subset,
 thoughts and tool-prompt counts. Full input/context is charged per report; cached
 tokens are tracked without adding them a second time, with no undocumented
 discount. Thoughts are conservatively charged separately at the text output rate,
-and tool prompt tokens at the highest input rate. Inconsistent or unsupported
-metadata immediately blocks further use. If a provider release repeats or sends
+and tool prompt tokens at the highest input rate. Optional zero counters may be
+omitted by the Google SDK. Missing modality details are retained as unclassified
+tokens and charged at the highest input or output rate; tokens without a known
+direction use the highest overall rate. Empty reports do not reset the reporting
+timeout. Contradictory counts, invalid counters or unsupported explicit modalities
+block further use. Rejection logs include a fixed reason code without the raw
+report. If a provider release repeats or sends
 cumulative reports, totals can overcount; these are conservative estimates and
 must be reconciled with Google billing, not represented as an invoice.
 
@@ -454,6 +459,12 @@ fsync, a process lock, daily buckets in Europe/Berlin, and an in-flight marker.
 Elapsed time crossing local midnight is split between dates. Restart after an
 unfinished session, absent reports, unpriced usage or an active connection error
 sets a persistent unknown-usage block. Do not delete the ledger to clear it.
+
+If a previous run ended with `reason=unpriced_usage`, updating the parser does
+not remove its existing unknown-usage block. Stop the application, verify the
+missing cost in Google billing, then use the reconciliation command below before
+restarting. Do not clear the flag simply to retry a conversation. Local audio
+device checks can still run without an API session.
 
 Network failures before opening an API session can retry the initial automatic
 startup with bounded exponential delay. An interrupted billable session returns

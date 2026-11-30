@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -10,6 +11,12 @@ from zoneinfo import ZoneInfo
 
 from config_loader import load_pricing
 from safety_manager import GateClosed
+
+LOG = logging.getLogger("voice_agent")
+
+
+class UsageReportError(ValueError):
+    """Fixed diagnostic codes only; never includes server payloads."""
 
 
 def atomic_json(path: Path, data: dict) -> None:
@@ -36,39 +43,55 @@ def atomic_json(path: Path, data: dict) -> None:
 
 def count(value) -> int:
     if type(value) is not int or value < 0:
-        raise ValueError("Invalid token count")
+        raise UsageReportError("invalid_token_count")
     return value
 
 
 def usage_counts(metadata) -> dict[str, int]:
-    """One usage report, including context. Cached input is a subset, never added twice."""
+    """Accept sparse SDK reports; price unclassified tokens at the highest rate.
+
+    Protobuf zero-valued counters can be absent, and SDK fields default to None.
+    A partial modality breakdown must never cause those tokens to disappear.
+    """
     result = {}
+    direction_totals = {}
     for direction, field, total_field in (
         ("input", "prompt_tokens_details", "prompt_token_count"),
         ("output", "response_tokens_details", "response_token_count"),
     ):
         totals = {"TEXT": 0, "AUDIO": 0}
         for detail in getattr(metadata, field, None) or []:
+            tokens = count(detail.token_count)
             modality = str(getattr(detail.modality, "value", detail.modality))
             if modality not in totals:
-                raise ValueError("Unpriced usage modality")
-            totals[modality] += count(detail.token_count)
-        total = count(getattr(metadata, total_field, None))
-        if sum(totals.values()) != total:
-            raise ValueError("Missing modality breakdown")
+                raise UsageReportError("unsupported_modality")
+            totals[modality] += tokens
+        detailed = sum(totals.values())
+        reported = getattr(metadata, total_field, None)
+        total = detailed if reported is None else count(reported)
+        if detailed > total:
+            raise UsageReportError("modality_count_exceeds_total")
+        direction_totals[direction] = total
         result[direction + "_text"] = totals["TEXT"]
         result[direction + "_audio"] = totals["AUDIO"]
-    result["cached"] = count(getattr(metadata, "cached_content_token_count", None) or 0)
-    if result["cached"] > metadata.prompt_token_count:
-        raise ValueError("Invalid cached subset")
-    result["thoughts"] = count(getattr(metadata, "thoughts_token_count", None) or 0)
-    result["tool_prompt"] = count(getattr(metadata, "tool_use_prompt_token_count", None) or 0)
-    total = count(getattr(metadata, "total_token_count", None))
-    known = metadata.prompt_token_count + metadata.response_token_count + result["thoughts"] + result["tool_prompt"]
+        result[direction + "_unclassified"] = total - detailed
+    for key, field in (("cached", "cached_content_token_count"),
+                       ("thoughts", "thoughts_token_count"),
+                       ("tool_prompt", "tool_use_prompt_token_count")):
+        value = getattr(metadata, field, None)
+        result[key] = 0 if value is None else count(value)
+    if result["cached"] > direction_totals["input"]:
+        raise UsageReportError("invalid_cached_subset")
+    minimum = direction_totals["input"] + direction_totals["output"]
+    known = minimum + result["thoughts"] + result["tool_prompt"]
+    reported_total = getattr(metadata, "total_token_count", None)
+    total = known if reported_total is None else count(reported_total)
     # Some releases include thoughts in response_token_count; retain a conservative
-    # separate thought charge but reject any unexplained additional tokens.
-    if total > known or total < metadata.prompt_token_count + metadata.response_token_count:
-        raise ValueError("Unexplained usage total")
+    # separate thought charge. Extra tokens with no direction are priced at the
+    # highest input/output rate, rather than discarded or attributed to cheap text.
+    if total < minimum:
+        raise UsageReportError("total_below_direction_counts")
+    result["unclassified"] = max(0, total - known)
     return result
 
 
@@ -162,7 +185,9 @@ class UsageTracker:
     def record(self, metadata):
         try:
             tokens = usage_counts(metadata)
-        except (ValueError, TypeError, AttributeError):
+        except (ValueError, TypeError, AttributeError) as exc:
+            reason = str(exc) if isinstance(exc, UsageReportError) else "invalid_usage_structure"
+            LOG.warning("usage_report_rejected reason=%s", reason)
             self.mark_unknown()
             raise GateClosed("unpriced_usage") from None
         # Every report is accounted as a request. If a provider release repeats or
@@ -170,7 +195,13 @@ class UsageTracker:
         cost = sum((tokens[key] * self.pricing.rate(key) for key in (
             "input_text", "input_audio", "output_text", "output_audio")), Decimal(0))
         cost += tokens["thoughts"] * self.pricing.rate("output_text")
-        cost += tokens["tool_prompt"] * max(self.pricing.rate("input_text"), self.pricing.rate("input_audio"))
+        highest_input = max(self.pricing.rate("input_text"), self.pricing.rate("input_audio"))
+        highest_output = max(self.pricing.rate("output_text"), self.pricing.rate("output_audio"))
+        cost += (tokens["tool_prompt"] + tokens["input_unclassified"]) * highest_input
+        cost += tokens["output_unclassified"] * highest_output
+        cost += tokens["unclassified"] * max(highest_input, highest_output)
+        if not any(value for key, value in tokens.items() if key != "cached"):
+            return False  # Empty reports must not reset the missing-usage watchdog.
         entry = self.entry()
         entry["usd"] = str(Decimal(entry["usd"]) + cost)
         for key, value in tokens.items():
@@ -178,6 +209,7 @@ class UsageTracker:
         self.session_cost += cost
         self.reported = True
         self.save()
+        return True
 
     def mark_unknown(self):
         self.data["unknown_usage"] = True

@@ -5,6 +5,8 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+from google.genai import types
+
 from safety_manager import GateClosed
 from tests.helpers import config_at, metadata
 from usage_tracker import UsageTracker
@@ -37,7 +39,7 @@ class UsageTests(unittest.TestCase):
         self.usage.record(metadata())
         self.assertEqual(self.usage.session_cost, Decimal("0.1") + 2 * first)
 
-    def test_unpriced_or_incomplete_metadata_blocks_next_session(self):
+    def test_unsupported_modality_blocks_next_session(self):
         self.usage.begin()
         m = metadata()
         m.prompt_tokens_details = [NS(modality="VIDEO", token_count=15)]
@@ -96,13 +98,80 @@ class UsageTests(unittest.TestCase):
         self.usage.tick()
         self.assertEqual(self.usage.entry()["seconds"], 5)
 
-    def test_missing_modality_and_unexplained_tokens_fail_closed(self):
+    def test_missing_modality_and_extra_tokens_are_conservatively_priced(self):
         self.usage.begin()
         missing = metadata()
         missing.response_tokens_details = []
-        with self.assertRaises(GateClosed):
-            self.usage.record(missing)
+        self.usage.record(missing)
+        self.assertEqual(self.usage.entry()["tokens"]["output_unclassified"], 22)
+        self.assertEqual(self.usage.session_cost, Decimal("0.1002965"))
         unexplained = metadata()
         unexplained.total_token_count += 100
+        self.usage.record(unexplained)
+        self.assertEqual(self.usage.entry()["tokens"]["unclassified"], 100)
+        self.assertFalse(self.usage.data["unknown_usage"])
+
+    def test_sdk_prompt_only_report_omits_zero_output_counters(self):
+        self.usage.begin()
+        report = types.UsageMetadata.model_validate({
+            "promptTokenCount": 500, "totalTokenCount": 500,
+            "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 500}],
+        })
+        self.assertIsNone(report.response_token_count)
+        self.assertTrue(self.usage.record(report))
+        self.assertEqual(self.usage.session_cost, Decimal("0.10025"))
+        self.assertFalse(self.usage.data["unknown_usage"])
+
+    def test_sdk_report_without_modality_details_uses_highest_direction_rates(self):
+        self.usage.begin()
+        report = types.UsageMetadata.model_validate({
+            "promptTokenCount": 500, "responseTokenCount": 50, "totalTokenCount": 550,
+        })
+        self.usage.record(report)
+        self.assertEqual(self.usage.session_cost, Decimal("0.1021"))
+        self.assertEqual(self.usage.entry()["tokens"]["input_unclassified"], 500)
+        self.assertEqual(self.usage.entry()["tokens"]["output_unclassified"], 50)
+
+    def test_total_only_report_is_charged_at_highest_overall_rate(self):
+        self.usage.begin()
+        self.usage.record(types.UsageMetadata(total_token_count=100))
+        self.assertEqual(self.usage.session_cost, Decimal("0.1012"))
+
+    def test_details_without_redundant_totals_are_counted(self):
+        self.usage.begin()
+        report = types.UsageMetadata.model_validate({
+            "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 500}],
+            "responseTokensDetails": [{"modality": "AUDIO", "tokenCount": 50}],
+        })
+        self.usage.record(report)
+        self.assertEqual(self.usage.session_cost, Decimal("0.10085"))
+
+    def test_empty_report_does_not_count_as_reported_usage(self):
+        self.usage.begin()
+        self.assertFalse(self.usage.record(types.UsageMetadata()))
+        self.assertFalse(self.usage.reported)
+        self.usage.finish()
+        self.assertTrue(self.usage.data["unknown_usage"])
+
+    def test_contradictory_or_negative_counters_still_fail_closed(self):
+        self.usage.begin()
+        for field in ("prompt_token_count", "response_token_count", "total_token_count"):
+            with self.subTest(field=field):
+                report = metadata()
+                setattr(report, field, -1)
+                with self.assertRaises(GateClosed):
+                    self.usage.record(report)
+        report = metadata()
+        report.total_token_count = 1
         with self.assertRaises(GateClosed):
-            self.usage.record(unexplained)
+            self.usage.record(report)
+
+    def test_rejection_diagnostics_do_not_log_raw_payloads(self):
+        self.usage.begin()
+        report = metadata()
+        report.prompt_tokens_details = [NS(modality="sensitive unexpected payload", token_count=15)]
+        with self.assertLogs("voice_agent", level="WARNING") as captured:
+            with self.assertRaises(GateClosed):
+                self.usage.record(report)
+        self.assertIn("unsupported_modality", " ".join(captured.output))
+        self.assertNotIn("sensitive", " ".join(captured.output))

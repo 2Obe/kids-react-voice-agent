@@ -97,7 +97,10 @@ configured wake words fail startup and require model adaptation or another phras
 
 Pricing is separate and dated; it uses only the selected Google model's published
 paid rates. Input/context and output modalities, cached subsets, reasoning and
-tool prompt counts are tracked. Unexplained usage fails closed. Repeated or
+tool prompt counts are tracked. Sparse usage reports with omitted zero counters
+are supported. Missing modality/direction information is retained as unclassified
+tokens and conservatively priced at the highest applicable Google rate. Invalid
+counts or unsupported explicit modalities fail closed. Repeated or
 cumulative provider reports and separate thought charging can overestimate cost;
 the ledger is a conservative estimate, not the provider invoice.
 
@@ -124,6 +127,13 @@ parts, interruptions, local/model/transcription stop, administrative revocation,
 invalid config, inactivity, session/daily/financial limits, unknown reports,
 network failures, automatic activation, reactivation, durable accounting,
 cache/context/thought pricing, day/month/DST boundaries and bounded audio buffers.
+
+Follow-up for the reported greeting shutdown: 44 targeted usage, session and SDK
+tests passed, including SDK prompt-only reports with omitted output counters,
+missing modality/direction breakdowns, empty-report watchdog behavior, sanitized
+rejection diagnostics and greeting audio playback with sparse metadata. These
+checks used mocked sessions, not a live API or physical speakers. Existing
+unknown-usage holds are preserved and still require billing reconciliation.
 
 ## Remaining verification and blockers
 

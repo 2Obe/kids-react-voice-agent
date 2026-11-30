@@ -233,8 +233,8 @@ class SessionManager:
             if not self.active:
                 return
             if message.usage_metadata:
-                self.usage.record(message.usage_metadata)
-                self.last_report = self.clock()
+                if self.usage.record(message.usage_metadata):
+                    self.last_report = self.clock()
                 self.usage.check()
             if message.tool_call:
                 calls = message.tool_call.function_calls or []

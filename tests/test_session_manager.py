@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+from google.genai import types
+
 from safety_manager import GateClosed
 from session_manager import SessionManager, State
 from tests.helpers import Audio, Client, Detector, config_at, content, message, metadata, until
@@ -210,4 +212,31 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.task, 2)
         self.assertEqual(self.client.opens, 2)
         self.assertEqual(self.client.closes, 2)
+
+    async def test_greeting_survives_sparse_usage_and_plays_native_audio(self):
+        self.task = asyncio.create_task(self.manager.converse())
+        await until(lambda: self.client.greetings == 1)
+        report = types.UsageMetadata.model_validate({
+            "promptTokenCount": 500, "totalTokenCount": 500,
+            "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 500}],
+        })
+        await self.client.queue.put(message(usage_metadata=report, server_content=content(
+            model_turn=NS(parts=[NS(inline_data=NS(data=b"greeting audio", mime_type="audio/pcm;rate=24000"))]))))
+        await until(lambda: bool(self.audio.output) or self.task.done())
+        self.assertTrue(self.manager.active)
+        self.assertEqual(self.audio.output, [b"greeting audio"])
+        self.assertFalse(self.usage.data["unknown_usage"])
+        self.manager.request_stop("voice_stop")
+        await self.finish()
+
+    async def test_empty_usage_does_not_reset_report_watchdog(self):
+        await self.start()
+        previous = self.manager.last_report
+        self.clock += 10
+        await self.client.queue.put(message(usage_metadata=types.UsageMetadata()))
+        await self.client.queue.put(message(server_content=content(turn_complete=True)))
+        await asyncio.sleep(.03)
+        self.assertEqual(self.manager.last_report, previous)
+        self.manager.request_stop("voice_stop")
+        await self.finish()
 
