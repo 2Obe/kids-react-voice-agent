@@ -5,7 +5,10 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 from google.genai import types
+from google.genai.errors import APIError
+from unittest.mock import patch
 
+from audio_manager import AudioError
 from safety_manager import GateClosed
 from session_manager import SessionManager, State
 from tests.helpers import Audio, Client, Detector, config_at, content, message, metadata, until
@@ -239,4 +242,44 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.manager.last_report, previous)
         self.manager.request_stop("voice_stop")
         await self.finish()
+
+    async def test_local_playback_failure_is_distinguished_from_network_failure(self):
+        await self.start()
+        with patch.object(self.audio, "enqueue", side_effect=AudioError("playback_buffer_limit")):
+            with self.assertLogs("voice_agent", level="INFO") as captured:
+                await self.client.queue.put(message(server_content=content(model_turn=NS(parts=[NS(
+                    inline_data=NS(data=b"response", mime_type="audio/pcm;rate=24000"))]))))
+                await self.finish()
+        logged = " ".join(captured.output)
+        self.assertEqual(self.manager.reason, "audio_error")
+        self.assertIn("error_code=playback_buffer_limit", logged)
+        self.assertIn("error_stage=gemini_receiver", logged)
+        self.assertTrue(self.usage.data["unknown_usage"])
+
+    async def test_provider_code_is_logged_without_error_payload(self):
+        await self.start()
+        with self.assertLogs("voice_agent", level="INFO") as captured:
+            await self.client.queue.put(APIError(1011, {"message": "secret payload and credential"}))
+            await self.finish()
+        logged = " ".join(captured.output)
+        self.assertEqual(self.manager.reason, "network_or_api_error")
+        self.assertIn("error_code=1011", logged)
+        self.assertIn("error_stage=gemini_receiver", logged)
+        self.assertNotIn("secret payload", logged)
+        self.assertNotIn("credential", logged)
+
+    async def test_capture_failure_reports_microphone_sender(self):
+        trigger = asyncio.Event()
+        async def fail_capture(connection):
+            await trigger.wait()
+            raise AudioError("microphone_stalled")
+        with patch.object(self.manager, "send", side_effect=fail_capture):
+            await self.start()
+            with self.assertLogs("voice_agent", level="INFO") as captured:
+                trigger.set()
+                await self.finish()
+        logged = " ".join(captured.output)
+        self.assertEqual(self.manager.reason, "audio_error")
+        self.assertIn("error_code=microphone_stalled", logged)
+        self.assertIn("error_stage=microphone_sender", logged)
 

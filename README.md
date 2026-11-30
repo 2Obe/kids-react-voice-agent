@@ -428,6 +428,27 @@ the account to the `gpio` group, add `SupplementaryGroups=audio gpio` through
 `systemctl edit`, and configure `status_led.enabled`. Pi 5 uses lgpio. This hardware
 path is untested.
 
+Audio defaults to `audio.latency_seconds: 0.1`, with the output callback block
+size selected by the host audio driver. If the device logs repeated
+`audio_buffer_warning` messages, a larger latency can reduce gaps; the accepted
+range is 0.02 to 1 second. PortAudio underflow/overflow and startup priming flags
+are counted and reported without permanently disabling capture. Stopped streams,
+stalled microphone callbacks and unexpected callback failures still end a session.
+Restart the service/application after changing audio settings.
+
+The playback buffer defaults to `audio.max_playback_buffer_seconds: 60` (about
+2.9 MB of PCM), because Gemini can generate audio faster than it is played.
+Playback starts on the first chunk; this limit does not introduce a 60-second
+startup delay. The buffer remains bounded and is cleared on interruptions or
+stop. Its configurable range is 5 to 300 seconds. Exceeding it ends the session
+with `reason=audio_error` and `error_code=playback_buffer_limit`.
+
+On failures, both the warning and `session_end` include a specific local error
+code or numeric Google API/WebSocket code and the task stage. An
+`error_code=microphone_stalled` or `output_stream_stopped` identifies a local
+audio failure; a numeric code from `gemini_receiver` identifies a provider or
+connection error. Exception messages and server payloads remain excluded.
+
 ## Usage and financial controls
 
 `pricing.yaml` records the source, applicable date and verification date (2026-11-30). Published

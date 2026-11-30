@@ -135,6 +135,18 @@ rejection diagnostics and greeting audio playback with sparse metadata. These
 checks used mocked sessions, not a live API or physical speakers. Existing
 unknown-usage holds are preserved and still require billing reconciliation.
 
+A subsequent RuntimeError investigation identified two local audio risks: known
+PortAudio buffer-gap/priming flags permanently disabled capture, and generated
+responses exceeding ten seconds of queued audio hit the playback resource limit.
+Known callback flags are now counted as recoverable warnings, the default
+requested latency is 100 ms with host-selected output block size, and the bounded
+playback allowance defaults to 60 seconds. Local failures and numeric provider
+codes now include a safe task stage in the final session log. 56 targeted audio,
+session, usage and SDK regression tests passed. The original RuntimeError message
+was not retained, so its precise cause cannot be established retrospectively;
+real laptop playback and Pi hardware still need verification. No existing usage
+hold was cleared and no live API session was opened during these checks.
+
 ## Remaining verification and blockers
 
 All 30 [hardware acceptance checks](hardware_acceptance.md) remain pending. Pi

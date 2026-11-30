@@ -51,6 +51,8 @@ class Audio(Section):
     output_volume: Probability
     echo_cancellation: Literal["hardware", "none"]
     hardware_aec_verified: bool
+    latency_seconds: Annotated[float, Field(ge=0.02, le=1, allow_inf_nan=False)] = 0.1
+    max_playback_buffer_seconds: Annotated[float, Field(ge=5, le=300, allow_inf_nan=False)] = 60.0
 
 
 class Activation(Section):

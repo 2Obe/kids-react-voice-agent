@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import time
 import wave
@@ -11,6 +12,21 @@ from collections import deque
 INPUT_RATE = 16000
 OUTPUT_RATE = 24000
 INPUT_FRAMES = 1280  # 80 ms, also suitable for local recognition.
+LOG = logging.getLogger("voice_agent")
+CALLBACK_FLAGS = ("input_underflow", "input_overflow", "output_underflow",
+                  "output_overflow", "priming_output")
+
+
+class AudioError(RuntimeError):
+    """Fixed local failure codes; safe to log without audio or device content."""
+    REASONS = {"audio_callback_failure", "microphone_stalled", "input_stream_stopped",
+               "output_stream_stopped", "playback_buffer_limit", "invalid_pcm"}
+
+    def __init__(self, reason):
+        if reason not in self.REASONS:
+            raise ValueError("Unknown local audio failure code")
+        self.reason = reason
+        super().__init__(reason)
 
 
 class AudioManager:
@@ -20,28 +36,65 @@ class AudioManager:
         self.playback = bytearray()
         self.lock = threading.Lock()
         self.error = False
+        self.callback_counts = {flag: 0 for flag in CALLBACK_FLAGS}
+        self.last_status_report = 0.0
         self.last_capture = time.monotonic()
         self.last_output = 0.0
         self.input = self.output = None
         self.led = None
 
     def _capture(self, data, frames, timing, status):
-        if status:
-            self.error = True
         with self.lock:
+            self._status(status)
             self.capture.append(bytes(data))
             self.last_capture = time.monotonic()
 
     def _play(self, out, frames, timing, status):
-        if status:
-            self.error = True
         size = len(out)
         with self.lock:
+            self._status(status)
             chunk = bytes(self.playback[:size])
             del self.playback[:size]
             if chunk:
                 self.last_output = time.monotonic()
         out[:] = chunk + b"\x00" * (size - len(chunk))
+
+    def _status(self, status):
+        # Called under the callback lock. Known PortAudio flags report gaps or
+        # startup priming, not a dead device. Never log from this realtime thread.
+        if not status:
+            return
+        known = False
+        for flag in CALLBACK_FLAGS:
+            if getattr(status, flag, False):
+                self.callback_counts[flag] += 1
+                known = True
+        if not known:
+            self.error = True
+
+    def check_health(self):
+        if self.error:
+            raise AudioError("audio_callback_failure")
+        if time.monotonic() - self.last_capture > 3:
+            raise AudioError("microphone_stalled")
+        for stream, reason in ((self.input, "input_stream_stopped"),
+                               (self.output, "output_stream_stopped")):
+            if stream is not None and not stream.active:
+                raise AudioError(reason)
+
+    def report_status(self):
+        now = time.monotonic()
+        if now - self.last_status_report < 5:
+            return
+        with self.lock:
+            counts = dict(self.callback_counts)
+            for flag in CALLBACK_FLAGS:
+                self.callback_counts[flag] = 0
+        self.last_status_report = now
+        if any(counts.values()):
+            LOG.warning("audio_buffer_warning input_underflow=%d input_overflow=%d "
+                        "output_underflow=%d output_overflow=%d priming_output=%d",
+                        *(counts[flag] for flag in CALLBACK_FLAGS))
 
     def start(self):
         import sounddevice as sd
@@ -50,9 +103,10 @@ class AudioManager:
         a = self.config.audio
         try:
             self.output = sd.RawOutputStream(device=device(a.output_device), samplerate=OUTPUT_RATE,
-                channels=1, dtype="int16", blocksize=480, callback=self._play, latency="low")
+                channels=1, dtype="int16", blocksize=0, callback=self._play, latency=a.latency_seconds)
             self.input = sd.RawInputStream(device=device(a.input_device), samplerate=INPUT_RATE,
-                channels=1, dtype="int16", blocksize=INPUT_FRAMES, callback=self._capture)
+                channels=1, dtype="int16", blocksize=INPUT_FRAMES, callback=self._capture,
+                latency=a.latency_seconds)
             if self.config.status_led.enabled:
                 from gpiozero import LED
                 self.led = LED(self.config.status_led.gpio_pin)
@@ -65,8 +119,8 @@ class AudioManager:
 
     async def read(self) -> bytes:
         while True:
-            if self.error or time.monotonic() - self.last_capture > 3:
-                raise RuntimeError("audio_unavailable")
+            self.check_health()
+            self.report_status()
             with self.lock:
                 if self.capture:
                     return self.capture.popleft()
@@ -78,11 +132,13 @@ class AudioManager:
 
     def enqueue(self, pcm: bytes):
         import numpy as np
+        if len(pcm) % 2:
+            raise AudioError("invalid_pcm")
         samples = np.frombuffer(pcm, dtype="<i2")
         scaled = (samples.astype(np.float32) * self.config.audio.output_volume).astype("<i2").tobytes()
         with self.lock:
-            if len(self.playback) + len(scaled) > OUTPUT_RATE * 2 * 10:
-                raise RuntimeError("playback_backpressure")
+            if len(self.playback) + len(scaled) > OUTPUT_RATE * 2 * self.config.audio.max_playback_buffer_seconds:
+                raise AudioError("playback_buffer_limit")
             self.playback.extend(scaled)
 
     @property

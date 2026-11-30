@@ -6,10 +6,23 @@ import logging
 import time
 from enum import StrEnum
 
+from audio_manager import AudioError
 from safety_manager import GateClosed, SafetyManager
 from wake_word_detector import is_stop_command
 
 LOG = logging.getLogger("voice_agent")
+
+
+def failure_details(exc):
+    """Return only fixed local codes or numeric provider codes, never messages."""
+    if isinstance(exc, AudioError):
+        return "audio_error", exc.reason
+    code = getattr(exc, "code", None)
+    if type(code) is int and 100 <= code <= 5999:
+        return "network_or_api_error", code
+    if isinstance(exc, TimeoutError):
+        return "network_or_api_error", "timeout"
+    return "network_or_api_error", "unavailable"
 
 
 class State(StrEnum):
@@ -42,6 +55,9 @@ class SessionManager:
         self.started = self.clock()
         self.uncertain = False
         self.transcript = ""
+        self.error_type = "none"
+        self.error_code = "none"
+        self.error_stage = "none"
 
     def transition(self, state):
         if state != self.state:
@@ -123,6 +139,9 @@ class SessionManager:
         self.reason = ""
         self.uncertain = False
         self.transcript = ""
+        self.error_type = "none"
+        self.error_code = "none"
+        self.error_stage = "preparation"
         self.detector.reset()
         self.audio.discard_input()  # Never forward wake/standby audio.
         self.check_gates()
@@ -131,12 +150,14 @@ class SessionManager:
         tasks = []
         try:
             self.client.prepare(self.config)
+            self.error_stage = "connectivity"
             await self.client.wait_network(self.config)
             self.check_gates()
             if self.shutdown.is_set():
                 return False
             # Opening the socket may already incur prompt costs: persist before it.
             self.usage.begin()
+            self.error_stage = "connecting"
             async with self.client.connect(self.config) as connection:
                 connected = True
                 self.connection = connection
@@ -151,22 +172,24 @@ class SessionManager:
                     self.transition(State.GREETING)
                 else:
                     self.transition(State.LISTENING)
-                tasks = [asyncio.create_task(self.send(connection)),
-                         asyncio.create_task(self.receive(connection)),
-                         asyncio.create_task(self.monitor()),
-                         asyncio.create_task(self.stop.wait())]
+                tasks = [asyncio.create_task(self.send(connection), name="microphone_sender"),
+                         asyncio.create_task(self.receive(connection), name="gemini_receiver"),
+                         asyncio.create_task(self.monitor(), name="session_monitor"),
+                         asyncio.create_task(self.stop.wait(), name="stop_waiter")]
                 try:
                     if self.config.conversation.automatic_greeting:
-                        tasks.append(asyncio.create_task(self.greet(connection)))
+                        tasks.append(asyncio.create_task(self.greet(connection), name="greeting_sender"))
                     done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                     for task in done:
                         if not task.cancelled() and task.exception() is not None:
+                            self.error_stage = task.get_name()
                             raise task.exception()
                 except GateClosed as exc:
                     self.request_stop(str(exc))
                     raise
-                except Exception:
-                    self.request_stop("network_or_api_error")
+                except Exception as exc:
+                    reason, _ = failure_details(exc)
+                    self.request_stop(reason)
                     raise
                 finally:
                     self.request_stop(self.reason or "connection_closed")
@@ -182,8 +205,11 @@ class SessionManager:
         except Exception as exc:
             self.uncertain = self.usage.active
             # Do not log SDK exception text, URLs, credentials or response content.
-            LOG.warning("session_error type=%s", type(exc).__name__)
-            self.request_stop("network_or_api_error")
+            reason, self.error_code = failure_details(exc)
+            self.error_type = type(exc).__name__
+            LOG.warning("session_error type=%s code=%s stage=%s",
+                        self.error_type, self.error_code, self.error_stage)
+            self.request_stop(reason)
         finally:
             self.request_stop(self.reason or "connection_closed")
             for task in tasks:
@@ -194,7 +220,9 @@ class SessionManager:
             self.audio.clear()
             self.usage.finish(uncertain=self.uncertain)
             if self.config.logging.log_api_usage:
-                LOG.info("session_end reason=%s estimated_usd=%s", self.reason, self.usage.session_cost)
+                LOG.info("session_end reason=%s estimated_usd=%s error_type=%s error_code=%s error_stage=%s",
+                         self.reason, self.usage.session_cost, self.error_type, self.error_code,
+                         self.error_stage if self.error_type != "none" else "none")
             if (self.config.termination.farewell_message_enabled and self.reason == "voice_stop"
                     and not self.shutdown.is_set()):
                 await self.audio.farewell(self.config.path(self.config.termination.farewell_audio_path))
