@@ -135,6 +135,7 @@ class SessionManager:
                     break
                 event = await asyncio.to_thread(self.detector.feed, pcm, active=False)
                 if event == "wake":
+                    await self.audio.chime()
                     await self.converse()
 
     async def pause(self, seconds):
