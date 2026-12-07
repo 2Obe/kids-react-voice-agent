@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from contextlib import suppress
 from enum import StrEnum
 
 from audio_manager import AudioError
@@ -82,6 +83,7 @@ class SessionManager:
 
     async def run(self):
         automatic = self.config.activation.mode == "automatic"
+        startup_announced = False
         self.transition(State.STANDBY)
         retry_delay = self.config.network.reconnect_initial_delay_seconds
         while not self.shutdown.is_set():
@@ -110,6 +112,11 @@ class SessionManager:
                 self.audio.discard_input()
                 await self.pause(0.25)
                 continue
+            if not startup_announced:
+                await self.audio.chime()
+                self.audio.discard_input()
+                self.detector.reset()
+                startup_announced = True
             if automatic:
                 # Retry only the initial automatic attempt while waiting for the
                 # network; never reopen a terminated conversation on its own.
@@ -227,6 +234,9 @@ class SessionManager:
             if (self.config.termination.farewell_message_enabled and self.reason == "voice_stop"
                     and not self.shutdown.is_set()):
                 await self.audio.farewell(self.config.path(self.config.termination.farewell_audio_path))
+            if connected and not self.shutdown.is_set():
+                with suppress(AudioError):
+                    await self.audio.chime(ready=False)
             await self.pause(self.config.activation.activation_cooldown_seconds)
             self.audio.discard_input()
             self.detector.reset()

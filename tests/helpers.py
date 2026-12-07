@@ -59,6 +59,7 @@ class Audio:
         self.cleared = 0
         self.speaking = False
         self.farewells = 0
+        self.chimes = []
     async def read(self):
         return await self.frames.get()
     def discard_input(self):
@@ -72,6 +73,8 @@ class Audio:
         self.speaking = True
     async def farewell(self, path):
         self.farewells += 1
+    async def chime(self, *, ready=True):
+        self.chimes.append(ready)
 
 
 class Detector:

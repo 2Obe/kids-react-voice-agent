@@ -55,6 +55,16 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         # read may wait for a frame; real microphone callbacks supply continuously.
         await self.audio.frames.put(b"standby")
         await asyncio.wait_for(self.task, 2)
+        self.assertEqual(self.audio.chimes, [True])
+
+    async def test_ready_chime_waits_until_gates_open(self):
+        self.config.privacy.data_retention_verified = False
+        self.task = asyncio.create_task(self.manager.run())
+        await asyncio.sleep(.03)
+        self.assertEqual(self.audio.chimes, [])
+        self.config.privacy.data_retention_verified = True
+        await until(lambda: bool(self.audio.chimes))
+        self.assertEqual(self.audio.chimes, [True])
 
     async def test_function_stop_closes_clears_and_cannot_execute_external_tools(self):
         await self.start()
@@ -165,6 +175,17 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         await until(lambda: self.manager.state == State.STANDBY)
         await asyncio.sleep(.05)
         self.assertEqual(self.client.opens, 1)
+        self.assertEqual(self.audio.chimes, [True, False])
+        self.detector.event = "wake"
+        await self.audio.frames.put(b"Hallo Frieda")
+        await until(lambda: self.manager.active)
+        self.assertEqual(self.client.opens, 2)
+        self.assertEqual(self.audio.chimes, [True, False])
+        await self.client.queue.put(message(usage_metadata=metadata()))
+        await until(lambda: self.usage.reported)
+        self.manager.request_stop("voice_stop")
+        await until(lambda: self.manager.state == State.STANDBY)
+        self.assertEqual(self.audio.chimes, [True, False, False])
 
     async def test_daily_usage_exhaustion_stops_active_session(self):
         await self.start()
