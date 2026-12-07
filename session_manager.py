@@ -51,6 +51,7 @@ class SessionManager:
         self.state = State.STARTING
         self.reason = ""
         self.active = False
+        self.greeted = False
         self.connection = None
         self.last_activity = self.last_report = self.clock()
         self.started = self.clock()
@@ -176,7 +177,8 @@ class SessionManager:
                 self.active = True
                 self.started = self.last_activity = self.last_report = self.clock()
                 self.audio.discard_input()  # Drop all audio captured during handshake.
-                if self.config.conversation.automatic_greeting:
+                greeting = self.config.conversation.automatic_greeting and not self.greeted
+                if greeting:
                     self.transition(State.GREETING)
                 else:
                     self.transition(State.LISTENING)
@@ -185,7 +187,7 @@ class SessionManager:
                          asyncio.create_task(self.monitor(), name="session_monitor"),
                          asyncio.create_task(self.stop.wait(), name="stop_waiter")]
                 try:
-                    if self.config.conversation.automatic_greeting:
+                    if greeting:
                         tasks.append(asyncio.create_task(self.greet(connection), name="greeting_sender"))
                     done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                     for task in done:
@@ -246,6 +248,7 @@ class SessionManager:
 
     async def greet(self, connection):
         await connection.greet()
+        self.greeted = True
         # A completed greeting write is not a completed conversation. Keeping
         # this task pending also lets failures participate in session cleanup.
         await self.stop.wait()

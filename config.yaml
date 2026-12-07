@@ -21,7 +21,7 @@ audio:
   hardware_aec_verified: true
 activation:
   mode: wake_word
-  wake_word: Hallo Frieda
+  wake_word: Hey Frieda
   wake_word_engine: vosk
   wake_word_sensitivity: 0.5
   wake_word_model_path: models/vosk-model-small-de-0.15

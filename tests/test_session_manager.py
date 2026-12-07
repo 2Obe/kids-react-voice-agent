@@ -51,6 +51,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(.03)
         self.assertEqual(self.client.opens, 0)
         self.assertEqual(self.client.sent, [])
+        self.assertEqual(self.client.greetings, 0)
         self.manager.request_shutdown()
         # read may wait for a frame; real microphone callbacks supply continuously.
         await self.audio.frames.put(b"standby")
@@ -177,7 +178,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.opens, 1)
         self.assertEqual(self.audio.chimes, [True, False])
         self.detector.event = "wake"
-        await self.audio.frames.put(b"Hallo Frieda")
+        await self.audio.frames.put(b"Hey Frieda")
         await until(lambda: self.manager.active)
         self.assertEqual(self.client.opens, 2)
         self.assertEqual(self.audio.chimes, [True, False])
@@ -226,6 +227,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_new_wake_can_start_after_a_completed_conversation(self):
         await self.start()
+        self.assertEqual(self.client.greetings, 1)
         self.manager.request_stop("voice_stop")
         await self.finish()
         self.task = asyncio.create_task(self.manager.converse())
@@ -236,6 +238,23 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.task, 2)
         self.assertEqual(self.client.opens, 2)
         self.assertEqual(self.client.closes, 2)
+        self.assertEqual(self.client.greetings, 1)
+
+    async def test_first_wake_greets_and_later_wakes_listen(self):
+        self.task = asyncio.create_task(self.manager.run())
+        await until(lambda: bool(self.audio.chimes))
+        self.assertEqual(self.client.greetings, 0)
+        for expected_closes in (1, 2):
+            self.detector.event = "wake"
+            await self.audio.frames.put(b"Hey Frieda")
+            await until(lambda: self.manager.active)
+            await self.client.queue.put(message(usage_metadata=metadata()))
+            await until(lambda: self.usage.reported)
+            self.assertEqual(self.client.greetings, 1)
+            self.assertEqual(self.manager.state, State.GREETING if expected_closes == 1 else State.LISTENING)
+            self.manager.request_stop("voice_stop")
+            await until(lambda: self.manager.state == State.STANDBY)
+            self.assertEqual(self.client.closes, expected_closes)
 
     async def test_greeting_survives_sparse_usage_and_plays_native_audio(self):
         self.task = asyncio.create_task(self.manager.converse())

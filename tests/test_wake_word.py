@@ -18,7 +18,7 @@ class WakeTests(unittest.TestCase):
 
     def detector(self, text, confidence=0.9, final=True):
         detector = WakeWordDetector.__new__(WakeWordDetector)
-        detector.phrase = "hallo frieda"
+        detector.phrase = "hey frieda"
         detector.threshold = 0.5
         detector.stop_threshold = 0.7
         detector.name = "Frieda"
@@ -32,15 +32,16 @@ class WakeTests(unittest.TestCase):
         return detector
 
     def test_exact_phrase_confidence_and_state_coordination(self):
-        self.assertEqual(self.detector("hallo frieda").feed(b"pcm", active=False), "wake")
-        self.assertIsNone(self.detector("hallo frieda", .4).feed(b"pcm", active=False))
-        self.assertIsNone(self.detector("hallo fritz").feed(b"pcm", active=False))
-        self.assertIsNone(self.detector("hallo frieda").feed(b"pcm", active=True))
+        self.assertEqual(self.detector("hey frieda").feed(b"pcm", active=False), "wake")
+        self.assertIsNone(self.detector("hey frieda", .4).feed(b"pcm", active=False))
+        self.assertIsNone(self.detector("hey fritz").feed(b"pcm", active=False))
+        self.assertIsNone(self.detector("hey frieda").feed(b"pcm", active=True))
+        self.assertIsNone(self.detector("hallo frieda").feed(b"pcm", active=False))
         self.assertIsNone(self.detector("stopp").feed(b"pcm", active=False))
         self.assertEqual(self.detector("stopp", final=False).feed(b"pcm", active=True), "stop")
 
     def test_sensitivity_and_stop_confidence_are_independent(self):
-        detector = self.detector("hallo frieda", .4)
+        detector = self.detector("hey frieda", .4)
         detector.threshold = .3
         self.assertEqual(detector.feed(b"pcm", active=False), "wake")
         self.assertIsNone(self.detector("stopp", .6).feed(b"pcm", active=True))

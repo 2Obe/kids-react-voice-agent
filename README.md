@@ -146,11 +146,12 @@ sudo systemctl start kids-voice-agent
 sudo journalctl -u kids-voice-agent -n 50 --no-pager
 ```
 
-Wait for `state=standby`, say **"Hallo Frieda"**, pause for the greeting, then
+Wait for `state=standby`, say **"Hey Frieda"**, pause for the first greeting, then
 speak normally. With verified AEC and interruptions enabled, speak over a response
 to interrupt it. Say **"Stopp"**, **"Tschüss Frieda"** or **"Beende das Gespräch"**
 to end the conversation. After the default three-second cooldown, say the wake
-phrase again to start a new one. Silence and configured limits also end sessions.
+phrase again to start a new one. The greeting plays only once per service start.
+Silence and configured limits also end sessions.
 
 If activation is blocked, inspect the journal's `gate=` reason and the relevant
 configuration. Incomplete usage estimates do not prevent another activation;
@@ -306,7 +307,7 @@ sudo /opt/kids-voice-agent/.venv/bin/python /opt/kids-voice-agent/scripts/admin.
 ```
 
 Enabling does not bypass other gates. Run `python main.py` locally, or use the
-installed service. Say “Hallo Frieda” to activate. `activation.mode: automatic`
+installed service. Say “Hey Frieda” to activate. `activation.mode: automatic`
 starts one initial conversation after prerequisites and connectivity are ready;
 after termination it waits for the wake phrase. The default is `wake_word`.
 
@@ -373,7 +374,7 @@ The chosen alternative to openWakeWord is Vosk's lightweight German speech
 recognizer, with a fully local model path, exact normalized phrase matching,
 word-confidence threshold, reset and cooldown. The official small German model
 is listed for Raspberry Pi and Linux ARM64 is supported by Vosk. The downloaded
-model's vocabulary was checked and contains “hallo” and “frieda”. That is a
+model's vocabulary was checked and contains “hey” and “frieda”. That is a
 vocabulary check, not an acoustic reliability result.
 
 The full German vocabulary is retained to avoid forcing unrelated speech into
@@ -384,7 +385,7 @@ audio in the target room. Stop recognition has its own confidence threshold.
 Full-vocabulary recognition uses more CPU than a purpose-trained wake model and
 may reject children's voices, distant speech or unusual pronunciation.
 
-No pretrained German “Hallo Frieda” model is assumed for openWakeWord:
+No pretrained German “Hey Frieda” model is assumed for openWakeWord:
 [its documented pretrained language is English](https://github.com/dscripka/openWakeWord#language-support).
 Changing wake phrases validates every word against the installed Vosk vocabulary
 and fails startup if words are absent. Select another tested German phrase or
