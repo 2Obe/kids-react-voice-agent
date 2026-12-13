@@ -94,9 +94,19 @@ printed device list to set `audio.input_device` and `audio.output_device` in:
 sudoedit /etc/kids-voice-agent/config.yaml
 ```
 
-Keep `default` if it works. Otherwise use the device's displayed name or integer
-index and repeat the check. The service account needs working audio permissions;
-a successful test under your personal login alone does not establish that.
+The tested setup uses `input_device: default` for the USB microphone and
+`output_device: "USB PnP Audio Device"` for the separate USB speaker. For other
+hardware, use its name from the printed device list, or `default` if it selects
+the correct device. The device indices printed by Python are not ALSA card
+numbers from `arecord --list-devices` or `aplay --list-devices`.
+
+On Linux, the application and this check enable ALSA's `plughw` conversion through
+`PA_ALSA_PLUGHW=1` before initializing PortAudio. This handles USB devices whose
+native rates differ from the required 16 kHz input and 24 kHz output. Leave
+`input_sample_rate: 16000` and `output_sample_rate: 24000` unchanged. The systemd
+service includes the same environment setting; no manual override is needed.
+The service account needs working audio permissions; a successful test under
+your personal login alone does not establish that.
 
 ### 5. Configure the Google key and adult testing prerequisites
 
@@ -237,12 +247,48 @@ up through Raspberry Pi OS administration. It never prompts for or prints a key.
 Reinstallation preserves credentials, prompt, pricing and controls, and keeps
 configuration apart from updating the usage path to the service state directory.
 Review changes to the example configuration manually after upgrading. Audio
-hardware must support mono PCM16 at 16 kHz input and 24 kHz output; use ALSA's
-`default` plug device when the hardware needs sample-rate conversion.
+streams use mono PCM16 at 16 kHz input and 24 kHz output. Linux hardware devices
+use ALSA's `plughw` layer for sample-rate and channel conversion by default.
 
 Uninstall the registered service with `sudo bash scripts/uninstall.sh`.
 It retains credentials, code, the service account, models and financial records;
 it does not purge user data or alter repository history.
+
+## Update an existing Raspberry Pi installation
+
+Commit and push the changes from your computer to the branch used on the Pi.
+Then, in the Pi's SSH session, change to the original Git checkout (adjust the
+path if necessary) and pull that branch:
+
+```bash
+cd ~/kids-voice-agent
+git pull --ff-only
+sudo bash scripts/install.sh
+```
+
+Pulling alone does not update the installed application in `/opt/kids-voice-agent`.
+Rerunning the installer copies the updated code and service definition, updates
+dependencies, and restarts the service. It preserves installed credentials,
+configuration, prompt, pricing, controls and usage records, and reuses the
+existing wake model. Updates interrupt any active conversation.
+
+For this USB audio update, the speaker default in the checkout is
+`audio.output_device: "USB PnP Audio Device"`. If you already set this in
+`/etc/kids-voice-agent/config.yaml`, keep it. Otherwise change that existing
+setting using `sudoedit /etc/kids-voice-agent/config.yaml`. Existing installations
+keep their device settings rather than adopting the checkout's defaults.
+The service's new conversion setting is installed automatically. A previous
+systemd override setting `PA_ALSA_PLUGHW=1` can remain in place.
+
+Verify local audio with the updated script, then restart the service:
+
+```bash
+sudo systemctl stop kids-voice-agent
+sudo -u kids-voice-agent /opt/kids-voice-agent/.venv/bin/python /opt/kids-voice-agent/scripts/test_audio.py --config /etc/kids-voice-agent/config.yaml
+sudo systemctl start kids-voice-agent
+sudo systemctl status kids-voice-agent --no-pager
+sudo journalctl -u kids-voice-agent -n 50 --no-pager
+```
 
 ## Local development and offline verification
 

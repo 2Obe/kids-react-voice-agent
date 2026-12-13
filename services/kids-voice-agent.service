@@ -13,6 +13,7 @@ WorkingDirectory=/opt/kids-voice-agent
 ExecStart=/opt/kids-voice-agent/.venv/bin/python /opt/kids-voice-agent/main.py --config /etc/kids-voice-agent/config.yaml
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PA_ALSA_PLUGHW=1
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=10

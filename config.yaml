@@ -12,7 +12,8 @@ google:
   api_key_env: GEMINI_API_KEY
 audio:
   input_device: default
-  output_device: default
+  # Tested USB speaker; use the device name rather than a changing card number.
+  output_device: "USB PnP Audio Device"
   input_sample_rate: 16000
   output_sample_rate: 24000
   channels: 1

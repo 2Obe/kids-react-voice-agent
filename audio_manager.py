@@ -3,11 +3,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import sys
 import threading
 import time
 import wave
 from contextlib import suppress
 from collections import deque
+
+# PortAudio reads this when sounddevice first initializes its device list.
+# USB devices may need conversion from 16 kHz capture / 24 kHz playback.
+if sys.platform.startswith("linux"):
+    os.environ.setdefault("PA_ALSA_PLUGHW", "1")
 
 INPUT_RATE = 16000
 OUTPUT_RATE = 24000

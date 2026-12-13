@@ -10,8 +10,9 @@ from config_loader import load_config
 
 async def check(config):
     import numpy as np
-    import sounddevice as sd
+    # Configure ALSA conversion before sounddevice initializes PortAudio.
     from audio_manager import AudioManager
+    import sounddevice as sd
     print(sd.query_devices())
     audio = AudioManager(config)
     try:
