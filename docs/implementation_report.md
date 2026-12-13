@@ -52,10 +52,13 @@ fields. Sliding context compression is enabled. No separate cloud speech pipelin
 is present. No session resumption or persistent conversation memory is enabled.
 
 The connection iterator is called again after each model turn, preserving the
-bidirectional session. Every audio part in a message is processed. GoAway closes
-the conversation; provider connection limits may end it before the configured
-20-minute upper bound. Explicit reconnect behavior waits for initial automatic
-startup connectivity; an interrupted billable session is not silently reopened.
+bidirectional session. Every audio part in a message is processed. Automatic
+mode starts listening after the ready chime and greets once per service start.
+GoAway and network errors reconnect with bounded backoff while preserving the
+last user activity time. The default 30-minute inactivity timeout then returns
+to local wake standby. Reconnection does not repeat the greeting or chime and
+does not carry conversation context into the fresh session. Explicit stops and
+usage/administrative limits still prevent automatic reconnection.
 
 The official `google-genai==3.6.1` SDK accepted the constructed
 `LiveConnectConfig`. This validates schema compatibility, not account access,
@@ -87,7 +90,7 @@ transitive dependency resolution on a physical Pi.
 
 Vosk was chosen because its small German model is listed for Raspberry Pi and
 the runtime supports Linux ARM64. The official model was downloaded and loaded
-locally; its vocabulary contains both words in “Hallo Frieda”. Full-vocabulary
+locally; its vocabulary contains both words in “Hey Frieda”, but not “Frieds”. Full-vocabulary
 recognition avoids biasing unrelated speech into a narrow wake grammar, but uses
 more CPU than a specialized wake model. openWakeWord's documented pretrained
 support is English, so no German pretrained wake phrase was assumed. Unknown

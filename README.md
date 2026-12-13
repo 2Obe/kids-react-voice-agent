@@ -156,12 +156,17 @@ sudo systemctl start kids-voice-agent
 sudo journalctl -u kids-voice-agent -n 50 --no-pager
 ```
 
-Wait for `state=standby`, say **"Hey Frieda"**, pause for the first greeting, then
-speak normally. With verified AEC and interruptions enabled, speak over a response
-to interrupt it. Say **"Stopp"**, **"Tschüss Frieda"** or **"Beende das Gespräch"**
-to end the conversation. After the default three-second cooldown, say the wake
-phrase again to start a new one. The greeting plays only once per service start.
-Silence and configured limits also end sessions.
+After startup, the ready chime plays and the assistant connects automatically.
+It greets you once per service start, then listens without a wake phrase. The
+default half-duplex setting ignores the microphone during playback to prevent
+self-interruption; wait until the response ends before speaking.
+
+After **30 minutes without recognized user activity**, it disconnects and waits
+locally. Say **"Hey Frieda"** to reactivate it using the existing wake detector
+and activation chime. It then listens without repeating the greeting. Say
+**"Stopp"**, **"Tschüss Frieda"** or **"Beende das Gespräch"** to end a conversation
+earlier; reactivation after the three-second cooldown also uses the wake phrase.
+Existing administrative, budget and usage limits remain in effect.
 
 If activation is blocked, inspect the journal's `gate=` reason and the relevant
 configuration. Incomplete usage estimates do not prevent another activation;
@@ -173,11 +178,12 @@ recorded spending and time limits still apply.
 sudo reboot
 ```
 
-After the Pi boots, the service should start without a login. Say the wake phrase
-again. For an optional initial greeting after each service start, change
-`activation.mode` to `automatic` and restart the service. After that conversation
-ends, it returns to wake-phrase standby. The default `wake_word` mode stays quiet
-until addressed. Inspect service status over SSH if it does not become available.
+After the Pi boots, the service should play the ready chime, connect and greet
+once without a login or wake phrase. Talk normally afterward. After 30 minutes
+of user inactivity, verify that ordinary speech does not reconnect it and that
+"Hey Frieda" reactivates listening without another greeting. Inspect service
+status over SSH if it does not become available. The optional `wake_word` mode
+retains the older behavior of waiting for a wake phrase at startup.
 
 ### 9. Change the personality, voice or limits
 
@@ -280,6 +286,29 @@ keep their device settings rather than adopting the checkout's defaults.
 The service's new conversion setting is installed automatically. A previous
 systemd override setting `PA_ALSA_PLUGHW=1` can remain in place.
 
+For automatic listening with the 30-minute inactivity timeout, edit the existing
+values in `/etc/kids-voice-agent/config.yaml` after upgrading; the installer
+preserves this file. Keep all other keys, device settings and credentials:
+
+```yaml
+activation:
+  mode: automatic
+  wake_word: Hey Frieda
+conversation:
+  automatic_greeting: true
+  max_session_minutes: 60
+  inactivity_timeout_seconds: 1800
+budget:
+  usage_report_timeout_seconds: 1800
+```
+
+These are selected keys to edit, not replacement sections. Restart the service
+after saving. The longer session limit and usage-report timeout prevent the old
+20-minute/60-second defaults from ending listening before 30 minutes of silence.
+Keep `conversation.allow_interruptions: false` for separate microphone/speaker
+hardware without working echo cancellation. "Hey Frieda" is the supported
+reactivation phrase; "Frieds" is absent from the bundled German model.
+
 Verify local audio with the updated script, then restart the service:
 
 ```bash
@@ -353,9 +382,11 @@ sudo /opt/kids-voice-agent/.venv/bin/python /opt/kids-voice-agent/scripts/admin.
 ```
 
 Enabling does not bypass other gates. Run `python main.py` locally, or use the
-installed service. Say “Hey Frieda” to activate. `activation.mode: automatic`
-starts one initial conversation after prerequisites and connectivity are ready;
-after termination it waits for the wake phrase. The default is `wake_word`.
+installed service. The default `activation.mode: automatic` connects after the
+startup chime and greets once, then listens until 30 minutes of user inactivity.
+Say “Hey Frieda” to reactivate after inactivity or an explicit stop; later
+activations listen without another greeting. `activation.mode: wake_word` waits
+for the wake phrase even at startup.
 
 ```bash
 python scripts/test_audio.py --config config.yaml
@@ -408,11 +439,16 @@ samples can remain in the physical device buffer.
 
 Only recognized **user** activity updates inactivity timing. Continuous microphone
 silence and the assistant's own responses do not keep a conversation alive.
-Defaults are 60 seconds inactivity, 20 minutes maximum session, 60 minutes daily.
-Provider limits can end a session sooner: the official guide describes connections
-lasting around ten minutes. Sliding context compression is enabled; session
-resumption is absent. A GoAway ends the conversation and requires another wake
-phrase. See [session management](https://ai.google.dev/gemini-api/docs/live-session).
+Defaults are 30 minutes inactivity, 60 minutes maximum session, 60 minutes daily.
+In automatic mode, provider connection limits and network errors reconnect with
+the existing backoff while the inactivity window remains open. These fresh
+connections keep the last user activity time and do not replay the greeting or
+startup chime. There can be brief connection gaps, and conversation context is
+not carried into the new connection. Sliding context compression is enabled;
+session resumption is absent. Explicit stops, inactivity, audio failures and
+usage/administrative limits still return to wake standby. In `wake_word` mode,
+connection failures also require the wake phrase. See
+[session management](https://ai.google.dev/gemini-api/docs/live-session).
 
 ## Wake phrase and echo control
 
@@ -426,7 +462,7 @@ vocabulary check, not an acoustic reliability result.
 The full German vocabulary is retained to avoid forcing unrelated speech into
 a tiny wake grammar. `wake_word_sensitivity` ranges from 0 to 1; the minimum
 word-confidence threshold is `1 - sensitivity`. Higher sensitivity admits more
-false activations. Default 0.5 requires tuning with real positive and negative
+false activations. Default 0.8 requires tuning with real positive and negative
 audio in the target room. Stop recognition has its own confidence threshold.
 Full-vocabulary recognition uses more CPU than a purpose-trained wake model and
 may reject children's voices, distant speech or unusual pronunciation.
@@ -547,10 +583,11 @@ configuration is updated; remove that key from any separately installed config
 when upgrading. Restart the application to use the new behavior. Do not delete
 usage records to recover from a failed session.
 
-Network failures before opening an API session can retry the initial automatic
-startup with bounded exponential delay. An interrupted billable session returns
-to standby. A new wake phrase can start another session when the network,
-deployment prerequisites and recorded usage limits permit it.
+In automatic mode, network failures and provider connection limits retry with
+bounded exponential delay until the user inactivity timeout. Reconnection does
+not reset that timeout. All deployment and recorded usage limits are checked
+again before opening another connection. An inactivity timeout or explicit stop
+returns to local standby until the next wake phrase.
 
 Optional accounting adjustment, after stopping the daemon and checking the
 provider's final billing records:

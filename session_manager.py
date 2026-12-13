@@ -82,8 +82,16 @@ class SessionManager:
         SafetyManager(self.config).check()
         self.usage.check()
 
+    def should_reconnect(self):
+        return (self.config.activation.mode == "automatic"
+                and self.config.network.reconnect_enabled
+                and not self.shutdown.is_set()
+                and self.reason in {"provider_session_limit", "network_or_api_error"}
+                and self.clock() - self.last_activity < self.config.conversation.inactivity_timeout_seconds)
+
     async def run(self):
         automatic = self.config.activation.mode == "automatic"
+        resume = False
         startup_announced = False
         self.transition(State.STANDBY)
         retry_delay = self.config.network.reconnect_initial_delay_seconds
@@ -118,25 +126,24 @@ class SessionManager:
                 self.audio.discard_input()
                 self.detector.reset()
                 startup_announced = True
-            if automatic:
-                # Retry only the initial automatic attempt while waiting for the
-                # network; never reopen a terminated conversation on its own.
-                success = await self.converse()
-                if success:
-                    automatic = False
-                elif not self.config.network.reconnect_enabled:
-                    automatic = False
-                else:
-                    await self.pause(retry_delay)
-                    retry_delay = min(retry_delay * 2, self.config.network.reconnect_max_delay_seconds)
-            else:
+            # Backoff or a closed gate must not extend the user inactivity window.
+            if resume and self.clock() - self.last_activity >= self.config.conversation.inactivity_timeout_seconds:
+                automatic = resume = False
+            if not automatic:
                 pcm = await self.audio.read()
                 if self.shutdown.is_set():
                     break
                 event = await asyncio.to_thread(self.detector.feed, pcm, active=False)
-                if event == "wake":
-                    await self.audio.chime()
-                    await self.converse()
+                if event != "wake":
+                    continue
+                await self.audio.chime()
+                resume = False
+            success = await self.converse(resume=resume)
+            automatic = resume = self.should_reconnect()
+            if automatic:
+                await self.pause(retry_delay)
+            retry_delay = (min(retry_delay * 2, self.config.network.reconnect_max_delay_seconds)
+                           if automatic and not success else self.config.network.reconnect_initial_delay_seconds)
 
     async def pause(self, seconds):
         try:
@@ -144,7 +151,9 @@ class SessionManager:
         except TimeoutError:
             pass
 
-    async def converse(self) -> bool:
+    async def converse(self, *, resume=False) -> bool:
+        if not resume:
+            self.last_activity = self.clock()
         self.stop.clear()
         self.reason = ""
         self.uncertain = False
@@ -176,7 +185,7 @@ class SessionManager:
                     self.request_stop("service_shutdown")
                     return True
                 self.active = True
-                self.started = self.last_activity = self.last_report = self.clock()
+                self.started = self.last_report = self.clock()
                 self.audio.discard_input()  # Drop all audio captured during handshake.
                 greeting = self.config.conversation.automatic_greeting and not self.greeted
                 if greeting:
@@ -237,7 +246,7 @@ class SessionManager:
             if (self.config.termination.farewell_message_enabled and self.reason == "voice_stop"
                     and not self.shutdown.is_set()):
                 await self.audio.farewell(self.config.path(self.config.termination.farewell_audio_path))
-            if connected and not self.shutdown.is_set():
+            if connected and not self.shutdown.is_set() and not self.should_reconnect():
                 with suppress(AudioError):
                     await self.audio.chime(ready=False)
             await self.pause(self.config.activation.activation_cooldown_seconds)

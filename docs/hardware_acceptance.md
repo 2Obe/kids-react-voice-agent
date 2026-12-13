@@ -11,14 +11,14 @@ record child audio or conversations for these checks.
 | T01 | Connect power | Pi boots without local interaction |
 | T02 | Complete boot without login | systemd opens configured audio |
 | T03 | Observe standby | No Gemini API connection or request |
-| T04 | Say “Hallo Frieda” at intended distances | One activation per utterance; acceptable measured recognition rate |
+| T04 | After inactivity, say “Hey Frieda” at intended distances | One reactivation per utterance; listens without another greeting |
 | T05 | Speak unrelated German sentences, play TV/room noise | No false activation over the documented interval |
 | T06 | Speak after activation | Newly captured PCM reaches Gemini; no preactivation samples |
 | T07 | Ask an adult test question | Native spoken response through speaker |
 | T08 | Interrupt response with AEC verified | Queued playback clears promptly; user turn handled |
 | T09 | Say “Tschüss Frieda” | Transmission/generation stop; standby resumes |
 | T10 | Say “Stopp” during playback and with remote response stalled | Offline detector stops session with measured latency |
-| T11 | Remain silent | Ends after configured user inactivity timeout |
+| T11 | Remain silent across any provider reconnects | Ends after 30 minutes from last user activity; ordinary speech does not wake it |
 | T12 | Set short max session duration | Conversation terminates at the upper bound |
 | T13 | Seed aggregate near daily duration limit | Active session stops and new activation blocked |
 | T14 | Seed aggregate near monthly budget | API use prevented with reserve; document delayed-cost overshoot |
@@ -35,7 +35,7 @@ record child audio or conversations for these checks.
 | T25 | Let assistant speak at intended volume | AEC prevents self-responses and false speech activity |
 | T26 | Have assistant say wake phrase | No second session; detector remains in conversation mode |
 | T27 | End conversation then wake after cooldown | Fresh conversation starts if prerequisites/usage allow |
-| T28 | Boot with automatic activation and delayed Wi-Fi | One initial greeting when ready, then wake standby after termination |
+| T28 | Boot with automatic activation and delayed Wi-Fi | Ready chime, automatic connection and one greeting; later provider reconnects listen without chime/greeting |
 | T29 | Boot without USB audio; unplug during conversation | Safe startup failure/restart; active errors stop transmission |
 | T30 | Stop service over SSH during greeting/playback/connect | Microphone/API close, no further generation; clean process exit |
 

@@ -21,7 +21,7 @@ audio:
   echo_cancellation: hardware
   hardware_aec_verified: true
 activation:
-  mode: wake_word
+  mode: automatic
   wake_word: Hey Frieda
   wake_word_engine: vosk
   wake_word_sensitivity: 0.8
@@ -31,8 +31,8 @@ conversation:
   automatic_greeting: true
   allow_interruptions: false
   voice_termination_enabled: true
-  max_session_minutes: 20
-  inactivity_timeout_seconds: 60
+  max_session_minutes: 60
+  inactivity_timeout_seconds: 1800
   max_daily_minutes: 60
 termination:
   local_stop_detection_enabled: true
@@ -51,7 +51,7 @@ budget:
   enforce_usage_limits: true
   pricing_path: pricing.yaml
   reporting_reserve_usd: 0.10
-  usage_report_timeout_seconds: 60
+  usage_report_timeout_seconds: 1800
 privacy:
   save_audio: false
   save_transcripts: false

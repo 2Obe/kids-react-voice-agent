@@ -20,6 +20,11 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.config = config_at(Path(self.temp.name))
+        # Keep short, explicit limits for tests independent of deployment defaults.
+        self.config.activation.mode = "wake_word"
+        self.config.conversation.max_session_minutes = 20
+        self.config.conversation.inactivity_timeout_seconds = 60
+        self.config.budget.usage_report_timeout_seconds = 60
         self.audio, self.detector, self.client = Audio(), Detector(), Client()
         self.usage = UsageTracker(self.config)
         self.clock = 100.0
@@ -181,12 +186,105 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         await self.audio.frames.put(b"Hey Frieda")
         await until(lambda: self.manager.active)
         self.assertEqual(self.client.opens, 2)
-        self.assertEqual(self.audio.chimes, [True, False])
+        self.assertEqual(self.audio.chimes, [True, False, True])
         await self.client.queue.put(message(usage_metadata=metadata()))
         await until(lambda: self.usage.reported)
         self.manager.request_stop("voice_stop")
         await until(lambda: self.manager.state == State.STANDBY)
-        self.assertEqual(self.audio.chimes, [True, False, False])
+        self.assertEqual(self.audio.chimes, [True, False, True, False])
+
+    def automatic_listening(self):
+        self.config.activation.mode = "automatic"
+        self.config.conversation.inactivity_timeout_seconds = 1800
+        self.config.conversation.max_session_minutes = 60
+        self.config.budget.usage_report_timeout_seconds = 1800
+        self.config.network.reconnect_initial_delay_seconds = 0.01
+
+    async def test_automatic_start_sleeps_after_thirty_minutes_then_wake_listens_without_greeting(self):
+        self.automatic_listening()
+        self.task = asyncio.create_task(self.manager.run())
+        await until(lambda: self.client.greetings == 1)
+        self.assertEqual(self.audio.chimes, [True])
+        await self.client.queue.put(message(usage_metadata=metadata()))
+        await until(lambda: self.usage.reported)
+        self.clock += 1799
+        await asyncio.sleep(.3)
+        self.assertTrue(self.manager.active)
+        self.clock += 1
+        await until(lambda: self.manager.state == State.STANDBY)
+        self.assertEqual(self.manager.reason, "inactivity_timeout")
+        await self.audio.frames.put(b"ordinary speech")
+        await asyncio.sleep(.05)
+        self.assertEqual(self.client.opens, 1)
+        self.detector.event = "wake"
+        await self.audio.frames.put(b"Hey Frieda")
+        await until(lambda: self.manager.active)
+        self.assertEqual(self.manager.state, State.LISTENING)
+        self.assertEqual(self.client.opens, 2)
+        self.assertEqual(self.client.greetings, 1)
+        self.assertEqual(self.manager.last_activity, self.clock)
+        self.assertEqual(self.audio.chimes, [True, False, True])
+
+    async def test_automatic_reconnect_keeps_idle_deadline_without_repeating_chime_or_greeting(self):
+        self.automatic_listening()
+        self.task = asyncio.create_task(self.manager.run())
+        await until(lambda: self.client.greetings == 1)
+        await self.client.queue.put(message(usage_metadata=metadata()))
+        await until(lambda: self.usage.reported)
+        initial_activity = self.manager.last_activity
+        self.clock += 600
+        await self.client.queue.put(message(go_away=NS(time_left="10s")))
+        await until(lambda: self.client.opens == 2 and self.manager.active)
+        self.assertEqual(self.manager.last_activity, initial_activity)
+        self.assertEqual(self.client.greetings, 1)
+        self.assertEqual(self.audio.chimes, [True])
+        self.assertEqual(self.manager.state, State.LISTENING)
+        self.clock += 1200
+        await until(lambda: self.manager.state == State.STANDBY)
+        self.assertEqual(self.manager.reason, "inactivity_timeout")
+        await asyncio.sleep(.05)
+        self.assertEqual(self.client.opens, 2)
+
+    async def test_failed_automatic_reconnect_cannot_extend_idle_deadline(self):
+        self.automatic_listening()
+        with patch.object(self.client, "wait_network", wraps=self.client.wait_network) as network:
+            self.task = asyncio.create_task(self.manager.run())
+            await until(lambda: self.client.greetings == 1)
+            self.clock += 1700
+            self.client.network_error = True
+            with self.assertLogs("voice_agent", level="WARNING"):
+                await self.client.queue.put(message(go_away=NS(time_left="10s")))
+                await until(lambda: network.call_count >= 2)
+                self.clock += 100
+                await asyncio.sleep(.3)
+            self.assertEqual(self.manager.last_activity, 100)
+            self.assertFalse(self.manager.active)
+            self.assertEqual(self.client.opens, 1)
+            self.assertEqual(self.manager.state, State.STANDBY)
+
+    async def test_user_activity_resets_thirty_minute_idle_deadline(self):
+        self.automatic_listening()
+        await self.start()
+        self.clock += 1700
+        await self.client.queue.put(message(usage_metadata=metadata(), server_content=content(
+            input_transcription=NS(text="Erzähle mir etwas."))))
+        await until(lambda: self.manager.last_activity == self.clock)
+        self.clock += 100
+        await asyncio.sleep(.3)
+        self.assertTrue(self.manager.active)
+        self.clock += 1700
+        await self.finish()
+        self.assertEqual(self.manager.reason, "inactivity_timeout")
+
+    async def test_automatic_listening_does_not_reopen_after_usage_limit(self):
+        self.automatic_listening()
+        self.task = asyncio.create_task(self.manager.run())
+        await until(lambda: self.client.greetings == 1)
+        self.usage.entry()["seconds"] = 3600
+        await until(lambda: self.manager.state == State.STANDBY)
+        await asyncio.sleep(.05)
+        self.assertEqual(self.manager.reason, "daily_duration_limit")
+        self.assertEqual(self.client.opens, 1)
 
     async def test_daily_usage_exhaustion_stops_active_session(self):
         await self.start()
