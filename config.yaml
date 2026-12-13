@@ -24,7 +24,7 @@ activation:
   mode: automatic
   wake_word: Hey Frieda
   wake_word_engine: vosk
-  wake_word_sensitivity: 0.8
+  wake_word_sensitivity: 1.0
   wake_word_model_path: models/vosk-model-small-de-0.15
   activation_cooldown_seconds: 3
 conversation:
