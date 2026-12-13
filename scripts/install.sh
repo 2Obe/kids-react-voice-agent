@@ -21,8 +21,8 @@ for file in admin.py test_audio.py test_connection.py; do
 done
 python3 -m venv "$app_dir/.venv"
 "$app_dir/.venv/bin/pip" install -r "$app_dir/requirements.txt"
-# Keep previous credentials/configuration on reinstall. No key is requested on
-# a command line or sent to shell history; the administrator edits a mode-600 file.
+# Preserve credentials and other settings; apply startup defaults below.
+# No key is requested or printed; the administrator edits a mode-600 file.
 if [[ ! -f "$config_dir/.env" ]]; then install -m 600 "$source_dir/.env.example" "$config_dir/.env"; fi
 for file in config.yaml pricing.yaml system_prompt.md control.json; do
     if [[ ! -f "$config_dir/$file" ]]; then install -m 640 "$source_dir/$file" "$config_dir/$file"; fi
@@ -37,6 +37,9 @@ import sys, yaml
 from pathlib import Path
 path = Path(sys.argv[1])
 config = yaml.safe_load(path.read_text())
+config['activation']['mode'] = 'automatic'
+config['conversation']['automatic_greeting'] = True
+config['logging']['level'] = 'INFO'
 config['administration']['usage_path'] = '/var/lib/kids-voice-agent/usage.json'
 path.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
 PY
@@ -54,15 +57,12 @@ runuser -u kids-voice-agent -- "$app_dir/.venv/bin/python" "$app_dir/main.py" --
 runuser -u kids-voice-agent -- "$app_dir/.venv/bin/python" - "$config_dir/config.yaml" "$app_dir" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[2])
-from config_loader import load_config
-from wake_word_detector import WakeWordDetector
-WakeWordDetector(load_config(sys.argv[1]))
-print('Offline model and wake vocabulary validated; acoustic acceptance still required.')
+import config_loader, wake_word_detector
+wake_word_detector.WakeWordDetector(config_loader.load_config(sys.argv[1]))
 PY
 systemctl daemon-reload
 systemctl enable --now kids-voice-agent.service
 sleep 2
 systemctl is-active --quiet kids-voice-agent.service
-echo 'Installed. Live access remains disabled. Review /etc/kids-voice-agent/config.yaml and the deployment gate in README.md.'
-echo 'Set credentials using sudoedit /etc/kids-voice-agent/.env. Inspect: journalctl -u kids-voice-agent.service'
+echo 'Installed and started; offline model validated. Review /etc/kids-voice-agent. Logs: journalctl -u kids-voice-agent.service'
 

@@ -184,16 +184,20 @@ Pulling alone does not update `/opt/kids-voice-agent`. The installer copies code
 and the service definition, updates dependencies, and restarts the service,
 interrupting conversations. It preserves credentials, prompt, pricing, controls,
 usage records and installed configuration, apart from updating the usage path
-to `/var/lib/kids-voice-agent/usage.json`; existing models are reused.
+to `/var/lib/kids-voice-agent/usage.json` and applying the startup defaults below;
+existing models are reused.
 
-If upgrading older wake-first/short-timeout settings, use
+Every install/update sets `activation.mode: automatic`,
+`conversation.automatic_greeting: true` and `logging.level: INFO`, including in
+an existing installed configuration. Missing keys also use these defaults in
+the configuration loader. Other settings remain unchanged.
+
+If upgrading older short-timeout settings, use
 `sudoedit /etc/kids-voice-agent/config.yaml` to edit these **existing keys**:
 
 | Setting | Value |
 | --- | --- |
-| `activation.mode` | `automatic` |
 | `activation.wake_word` | `Hey Frieda` |
-| `conversation.automatic_greeting` | `true` |
 | `conversation.max_session_minutes` | `60` |
 | `conversation.inactivity_timeout_seconds` | `1800` |
 | `budget.usage_report_timeout_seconds` | `1800` |

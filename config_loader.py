@@ -56,7 +56,7 @@ class Audio(Section):
 
 
 class Activation(Section):
-    mode: Literal["wake_word", "automatic"]
+    mode: Literal["wake_word", "automatic"] = "automatic"
     wake_word: str = Field(min_length=3, max_length=80)
     wake_word_engine: Literal["vosk"]
     wake_word_sensitivity: Probability
@@ -65,7 +65,7 @@ class Activation(Section):
 
 
 class Conversation(Section):
-    automatic_greeting: bool
+    automatic_greeting: bool = True
     allow_interruptions: bool
     voice_termination_enabled: Literal[True]
     max_session_minutes: Positive
@@ -130,7 +130,7 @@ class Network(Section):
 
 
 class Logging(Section):
-    level: Literal["INFO", "WARNING", "ERROR"]
+    level: Literal["INFO", "WARNING", "ERROR"] = "INFO"
     log_conversation_content: Literal[False]
     log_audio: Literal[False]
     log_api_usage: bool
