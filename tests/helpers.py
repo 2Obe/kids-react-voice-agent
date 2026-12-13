@@ -73,7 +73,7 @@ class Audio:
         self.speaking = True
     async def farewell(self, path):
         self.farewells += 1
-    async def chime(self, *, ready=True):
+    async def chime(self, *, ready=True, wait=True):
         self.chimes.append(ready)
 
 

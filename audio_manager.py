@@ -164,7 +164,7 @@ class AudioManager:
         while self.speaking:
             await asyncio.sleep(0.02)
 
-    async def chime(self, *, ready=True):
+    async def chime(self, *, ready=True, wait=True):
         import numpy as np
         t = np.arange(int(OUTPUT_RATE * 0.3)) / OUTPUT_RATE
         envelope = np.minimum(t / 0.01, 1) * np.exp(-12 * t)
@@ -173,7 +173,7 @@ class AudioManager:
                                    + 0.25 * np.sin(4 * np.pi * hz * t)) * envelope
                                   for hz in notes])
         self.enqueue((samples * 5000).astype("<i2").tobytes())
-        while self.speaking:
+        while wait and self.speaking:
             self.check_health()
             await asyncio.sleep(0.02)
 

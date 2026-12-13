@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace as NS
@@ -8,9 +9,9 @@ from tests.helpers import ROOT
 
 
 class AudioTests(unittest.TestCase):
-    def test_playback_clear_removes_already_buffered_audio(self):
+    def test_queued_chime_is_nonblocking_and_clear_removes_buffered_audio(self):
         audio = AudioManager(load_config(ROOT / "config.yaml"))
-        audio.enqueue(b"\x10\x00" * 100)
+        asyncio.run(asyncio.wait_for(audio.chime(wait=False), .2))
         out = bytearray(80)
         audio._play(out, 40, None, False)
         self.assertNotEqual(out, bytes(80))

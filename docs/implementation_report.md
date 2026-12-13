@@ -56,8 +56,9 @@ bidirectional session. Every audio part in a message is processed. Automatic
 mode starts listening after the ready chime and greets once per service start.
 GoAway and network errors reconnect with bounded backoff while preserving the
 last user activity time. The default 30-minute inactivity timeout then returns
-to local wake standby. Reconnection does not repeat the greeting or chime and
-does not carry conversation context into the fresh session. Explicit stops and
+to local wake standby. Each complete reply queues a ready chime after its speech;
+listening resumes once speech, cue and echo tail drain. Reconnection repeats the
+ready cue but not the greeting, and carries no conversation context. Explicit stops and
 usage/administrative limits still prevent automatic reconnection.
 
 The official `google-genai==3.6.1` SDK accepted the constructed

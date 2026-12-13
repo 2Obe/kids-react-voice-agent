@@ -34,32 +34,23 @@ class State(StrEnum):
     LISTENING = "listening"
     PROCESSING = "processing"
     SPEAKING = "speaking"
+    DRAINING = "draining"
     DISCONNECTING = "disconnecting"
 
 
 class SessionManager:
     def __init__(self, config, audio, detector, client, usage, *, reload_config=None, monotonic=None):
         self.config = config
-        self.audio = audio
-        self.detector = detector
-        self.client = client
-        self.usage = usage
+        self.audio, self.detector, self.client, self.usage = audio, detector, client, usage
         self.reload_config = reload_config
         self.clock = monotonic or time.monotonic
-        self.shutdown = asyncio.Event()
-        self.stop = asyncio.Event()
+        self.shutdown, self.stop = asyncio.Event(), asyncio.Event()
         self.state = State.STARTING
         self.reason = ""
-        self.active = False
-        self.greeted = False
-        self.connection = None
-        self.last_activity = self.last_report = self.clock()
-        self.started = self.clock()
-        self.uncertain = False
+        self.active = self.greeted = self.uncertain = False
+        self.started = self.last_activity = self.last_report = self.clock()
         self.transcript = ""
-        self.error_type = "none"
-        self.error_code = "none"
-        self.error_stage = "none"
+        self.error_type = self.error_code = self.error_stage = "none"
 
     def transition(self, state):
         if state != self.state:
@@ -104,8 +95,7 @@ class SessionManager:
                     # restart; never silently apply their YAML to old resources.
                     if self.restart_settings(updated) != self.restart_settings(self.config):
                         raise RuntimeError("configuration_requires_service_restart")
-                    self.config = updated
-                    self.usage.config = self.config
+                    self.config = self.usage.config = updated
                 except Exception:
                     LOG.warning("configuration_invalid")
                     await self.pause(1)
@@ -136,7 +126,6 @@ class SessionManager:
                 event = await asyncio.to_thread(self.detector.feed, pcm, active=False)
                 if event != "wake":
                     continue
-                await self.audio.chime()
                 resume = False
             success = await self.converse(resume=resume)
             automatic = resume = self.should_reconnect()
@@ -158,8 +147,7 @@ class SessionManager:
         self.reason = ""
         self.uncertain = False
         self.transcript = ""
-        self.error_type = "none"
-        self.error_code = "none"
+        self.error_type = self.error_code = "none"
         self.error_stage = "preparation"
         self.detector.reset()
         self.audio.discard_input()  # Never forward wake/standby audio.
@@ -179,7 +167,6 @@ class SessionManager:
             self.error_stage = "connecting"
             async with self.client.connect(self.config) as connection:
                 connected = True
-                self.connection = connection
                 self.check_gates()
                 if self.shutdown.is_set():
                     self.request_stop("service_shutdown")
@@ -188,10 +175,9 @@ class SessionManager:
                 self.started = self.last_report = self.clock()
                 self.audio.discard_input()  # Drop all audio captured during handshake.
                 greeting = self.config.conversation.automatic_greeting and not self.greeted
-                if greeting:
-                    self.transition(State.GREETING)
-                else:
-                    self.transition(State.LISTENING)
+                self.transition(State.GREETING if greeting else State.DRAINING)
+                if not greeting:
+                    await self.audio.chime(wait=False)
                 tasks = [asyncio.create_task(self.send(connection), name="microphone_sender"),
                          asyncio.create_task(self.receive(connection), name="gemini_receiver"),
                          asyncio.create_task(self.monitor(), name="session_monitor"),
@@ -236,7 +222,6 @@ class SessionManager:
                 task.cancel()
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
-            self.connection = None
             self.audio.clear()
             self.usage.finish(uncertain=self.uncertain)
             if self.config.logging.log_api_usage:
@@ -323,8 +308,9 @@ class SessionManager:
                         self.transition(State.SPEAKING)
             if content.turn_complete:
                 self.transcript = ""
-                if not self.audio.speaking:
-                    self.transition(State.LISTENING)
+                if self.state in {State.GREETING, State.PROCESSING, State.SPEAKING}:
+                    await self.audio.chime(wait=False)
+                    self.transition(State.DRAINING)
 
     async def monitor(self):
         while self.active:
@@ -351,7 +337,7 @@ class SessionManager:
             elif now - self.last_report >= self.config.budget.usage_report_timeout_seconds:
                 self.usage.mark_unknown()
                 self.request_stop("usage_reporting_timeout")
-            elif self.state == State.SPEAKING and not self.audio.speaking:
+            elif self.state == State.DRAINING and not self.audio.speaking:
                 self.transition(State.LISTENING)
             await asyncio.sleep(0.25)
 

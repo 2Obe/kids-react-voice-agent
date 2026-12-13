@@ -41,6 +41,9 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
     async def start(self):
         self.task = asyncio.create_task(self.manager.converse())
         await until(lambda: self.manager.active)
+        await self.report()
+
+    async def report(self):
         await self.client.queue.put(message(usage_metadata=metadata()))
         await until(lambda: self.usage.reported)
 
@@ -175,8 +178,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.config.activation.mode = "automatic"
         self.task = asyncio.create_task(self.manager.run())
         await until(lambda: self.manager.active)
-        await self.client.queue.put(message(usage_metadata=metadata()))
-        await until(lambda: self.usage.reported)
+        await self.report()
         await self.client.queue.put(message(tool_call=NS(function_calls=[NS(name="end_conversation")])))
         await until(lambda: self.manager.state == State.STANDBY)
         await asyncio.sleep(.05)
@@ -187,8 +189,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         await until(lambda: self.manager.active)
         self.assertEqual(self.client.opens, 2)
         self.assertEqual(self.audio.chimes, [True, False, True])
-        await self.client.queue.put(message(usage_metadata=metadata()))
-        await until(lambda: self.usage.reported)
+        await self.report()
         self.manager.request_stop("voice_stop")
         await until(lambda: self.manager.state == State.STANDBY)
         self.assertEqual(self.audio.chimes, [True, False, True, False])
@@ -205,8 +206,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.task = asyncio.create_task(self.manager.run())
         await until(lambda: self.client.greetings == 1)
         self.assertEqual(self.audio.chimes, [True])
-        await self.client.queue.put(message(usage_metadata=metadata()))
-        await until(lambda: self.usage.reported)
+        await self.report()
         self.clock += 1799
         await asyncio.sleep(.3)
         self.assertTrue(self.manager.active)
@@ -225,19 +225,18 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.manager.last_activity, self.clock)
         self.assertEqual(self.audio.chimes, [True, False, True])
 
-    async def test_automatic_reconnect_keeps_idle_deadline_without_repeating_chime_or_greeting(self):
+    async def test_automatic_reconnect_keeps_idle_deadline_and_cues_listening_without_greeting(self):
         self.automatic_listening()
         self.task = asyncio.create_task(self.manager.run())
         await until(lambda: self.client.greetings == 1)
-        await self.client.queue.put(message(usage_metadata=metadata()))
-        await until(lambda: self.usage.reported)
+        await self.report()
         initial_activity = self.manager.last_activity
         self.clock += 600
         await self.client.queue.put(message(go_away=NS(time_left="10s")))
         await until(lambda: self.client.opens == 2 and self.manager.active)
         self.assertEqual(self.manager.last_activity, initial_activity)
         self.assertEqual(self.client.greetings, 1)
-        self.assertEqual(self.audio.chimes, [True])
+        self.assertEqual(self.audio.chimes, [True, True])
         self.assertEqual(self.manager.state, State.LISTENING)
         self.clock += 1200
         await until(lambda: self.manager.state == State.STANDBY)
@@ -323,21 +322,6 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         await self.finish()
         self.assertEqual(self.manager.reason, "inactivity_timeout")
 
-    async def test_new_wake_can_start_after_a_completed_conversation(self):
-        await self.start()
-        self.assertEqual(self.client.greetings, 1)
-        self.manager.request_stop("voice_stop")
-        await self.finish()
-        self.task = asyncio.create_task(self.manager.converse())
-        await until(lambda: self.manager.active)
-        await self.client.queue.put(message(usage_metadata=metadata()))
-        await until(lambda: self.usage.reported)
-        self.manager.request_stop("voice_stop")
-        await asyncio.wait_for(self.task, 2)
-        self.assertEqual(self.client.opens, 2)
-        self.assertEqual(self.client.closes, 2)
-        self.assertEqual(self.client.greetings, 1)
-
     async def test_first_wake_greets_and_later_wakes_listen(self):
         self.task = asyncio.create_task(self.manager.run())
         await until(lambda: bool(self.audio.chimes))
@@ -346,13 +330,39 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             self.detector.event = "wake"
             await self.audio.frames.put(b"Hey Frieda")
             await until(lambda: self.manager.active)
-            await self.client.queue.put(message(usage_metadata=metadata()))
-            await until(lambda: self.usage.reported)
+            await self.report()
             self.assertEqual(self.client.greetings, 1)
             self.assertEqual(self.manager.state, State.GREETING if expected_closes == 1 else State.LISTENING)
             self.manager.request_stop("voice_stop")
             await until(lambda: self.manager.state == State.STANDBY)
+            self.assertEqual(self.client.opens, expected_closes)
             self.assertEqual(self.client.closes, expected_closes)
+
+    async def test_each_reply_cues_once_after_turn_completion_and_listens_after_playback(self):
+        self.config.conversation.allow_interruptions = False
+        await self.start()
+        initial_activity = self.manager.last_activity
+        for count in (1, 2):
+            await self.client.queue.put(message(server_content=content(model_turn=NS(parts=[NS(
+                inline_data=NS(data=b"reply", mime_type="audio/pcm;rate=24000"))]))))
+            await until(lambda: self.manager.state == State.SPEAKING)
+            self.audio.speaking = False
+            await asyncio.sleep(.3)
+            self.assertEqual(self.manager.state, State.SPEAKING)
+            self.assertEqual(len(self.audio.chimes), count - 1)
+            self.audio.speaking = True
+            await self.client.queue.put(message(server_content=content(turn_complete=True)))
+            await until(lambda: self.manager.state == State.DRAINING)
+            await self.client.queue.put(message(server_content=content(turn_complete=True)))
+            await self.audio.frames.put(b"speaker echo")
+            await asyncio.sleep(.03)
+            self.assertEqual(self.client.sent, [])
+            self.assertEqual(self.audio.chimes, [True] * count)
+            self.audio.speaking = False
+            await until(lambda: self.manager.state == State.LISTENING)
+            self.assertEqual(self.manager.last_activity, initial_activity)
+        self.manager.request_stop("voice_stop")
+        await self.finish()
 
     async def test_greeting_survives_sparse_usage_and_plays_native_audio(self):
         self.task = asyncio.create_task(self.manager.converse())
@@ -437,8 +447,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.usage.data["unknown_usage"])
         self.task = asyncio.create_task(self.manager.converse())
         await until(lambda: self.manager.active)
-        await self.client.queue.put(message(usage_metadata=metadata()))
-        await until(lambda: self.usage.reported)
+        await self.report()
         self.manager.request_stop("voice_stop")
         await asyncio.wait_for(self.task, 2)
         self.assertEqual(self.client.opens, 2)
