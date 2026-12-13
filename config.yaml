@@ -29,7 +29,7 @@ activation:
   activation_cooldown_seconds: 3
 conversation:
   automatic_greeting: true
-  allow_interruptions: true
+  allow_interruptions: false
   voice_termination_enabled: true
   max_session_minutes: 20
   inactivity_timeout_seconds: 60
